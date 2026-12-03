@@ -29,6 +29,7 @@ import {
 import { cleanTextRules, refineTextWithLLM, translateTextWithLLM } from './services/llmProcessor';
 import {
   getCatalogStatus,
+  refreshModelCatalog,
   downloadModel,
   removeModel,
   validateModelFolder,
@@ -824,7 +825,11 @@ function setupIpcHandlers() {
   ipcMain.handle('storage:save-prompts', (_event, prompts) => storage.savePrompts(prompts));
 
   /* ── Local model manager ── */
-  ipcMain.handle('models:catalog', () => getCatalogStatus());
+  ipcMain.handle('models:catalog', async () => {
+    // Remote catalog may add new models / integrity hashes without a release
+    await refreshModelCatalog().catch(() => {});
+    return getCatalogStatus();
+  });
   ipcMain.handle('models:download', async (_event, modelId: string) => {
     const sendProgress = (ev: ModelProgressEvent) => {
       for (const win of [hudWindow, settingsWindow]) {
@@ -1084,6 +1089,9 @@ if (gotTheLock) {
 
     setupIpcHandlers();
     createHudWindow();
+
+    // Fetch the model catalog in the background (bundled list stays the fallback)
+    refreshModelCatalog().catch(() => {});
 
     // Speaky -> Dictori: migrate old model ids to their current catalog equivalents
     try {
