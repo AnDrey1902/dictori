@@ -1,18 +1,19 @@
 import path from 'path';
 import fs from 'fs';
 import { app, net } from 'electron';
-import { CustomLocalModel, InstalledModelInfo, ModelEngine, ModelProgressEvent } from '../../src/types';
+import { gunzipSync } from 'zlib';
+import {
+  CustomLocalModel,
+  InstalledModelInfo,
+  ModelCatalogEntry,
+  ModelEngine,
+  ModelFileSource,
+  ModelProgressEvent
+} from '../../src/types';
 import { MODEL_CATALOG, getCatalogEntry } from '../../src/modelCatalog';
 import { storage } from './storage';
 
 export { MODEL_CATALOG, getCatalogEntry };
-
-/**
- * Dictori local model manager.
- * Models are single-file ggml/gguf checkpoints downloaded directly from HuggingFace
- * into <exeDir>/models (or userData/models as fallback). The engine binary itself ships
- * with the app (resources/transcribe) — nothing to install, no Python.
- */
 
 /**
  * Dictori local model manager.
@@ -39,17 +40,15 @@ export function getModelsDir(): string {
   return path.join(app.getPath('userData'), 'models');
 }
 
-function whisperModelsDir(): string {
-  return path.join(getModelsDir(), 'whisper.cpp');
+/** Bundled resource path: repo resources/ in dev, resources/ inside the packaged app */
+function bundledAsset(...parts: string[]): string {
+  const base = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..', 'resources');
+  return path.join(base, ...parts);
 }
 
 /** Path to the bundled whisper-cli binary shipped in resources/whisper */
 export function getWhisperCliPath(): string {
-  const isDev = !app.isPackaged;
-  if (isDev) {
-    return path.join(__dirname, '..', 'resources', 'whisper', 'win-x64', 'whisper-cli.exe');
-  }
-  return path.join(process.resourcesPath, 'whisper', 'win-x64', 'whisper-cli.exe');
+  return bundledAsset('whisper', 'win-x64', 'whisper-cli.exe');
 }
 
 export function isWhisperCliAvailable(): boolean {
@@ -62,20 +61,17 @@ export function isWhisperCliAvailable(): boolean {
 
 /** Path to the bundled whisper-server binary (persistent in-RAM model) */
 export function getWhisperServerPath(): string {
-  const isDev = !app.isPackaged;
-  if (isDev) {
-    return path.join(__dirname, '..', 'resources', 'whisper', 'win-x64', 'whisper-server.exe');
-  }
-  return path.join(process.resourcesPath, 'whisper', 'win-x64', 'whisper-server.exe');
+  return bundledAsset('whisper', 'win-x64', 'whisper-server.exe');
 }
 
 /** Directory holding the bundled transcribe.cpp native libraries */
 export function getTranscribeDllDir(): string {
-  const isDev = !app.isPackaged;
-  if (isDev) {
-    return path.join(__dirname, '..', 'resources', 'transcribe', 'win-x64');
-  }
-  return path.join(process.resourcesPath, 'transcribe', 'win-x64');
+  return bundledAsset('transcribe', 'win-x64');
+}
+
+/** Directory holding the bundled tinyasr native library */
+export function getTinyasrDllDir(): string {
+  return bundledAsset('tinyasr', 'win-x64');
 }
 
 function dirSizeMB(dir: string): number {
@@ -153,50 +149,55 @@ function ggmlFileOf(entry: ModelCatalogEntry): string {
 }
 
 /** Engine of whichever model getInstalledModelPath() would resolve to */
-export function getInstalledModelEngine(modelId?: string): 'whisper.cpp' | 'transcribe.cpp' | undefined {
-  const entry = modelId ? getCatalogEntry(modelId) : undefined;
-  if (entry && isModelInstalled(entry)) return entry.engine as 'whisper.cpp' | 'transcribe.cpp';
-  for (const e of MODEL_CATALOG) {
-    if (isModelInstalled(e)) return e.engine as 'whisper.cpp' | 'transcribe.cpp';
+export type LocalEngine = 'whisper.cpp' | 'transcribe.cpp' | 'tinyasr';
+
+/**
+ * Path of a catalog entry's model file, wherever it is installed.
+ * Multi-file engines resolve to their main artifact (its folder holds the rest).
+ */
+function findModelFile(entry: ModelCatalogEntry): string | undefined {
+  const dir = modelDir(entry);
+  const name = ggmlFileOf(entry);
+  if (entry.files && entry.files.length > 0) {
+    const complete = entry.files.every((f) => {
+      try {
+        const p = path.join(dir, f.file);
+        return fs.existsSync(p) && fs.statSync(p).size > 0;
+      } catch {
+        return false;
+      }
+    });
+    return complete ? path.join(dir, name) : undefined;
   }
-  return undefined;
+  // Current location first, then the legacy whisper.cpp dir
+  for (const candidate of [path.join(dir, name), path.join(legacyModelDir(entry), name)]) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).size > MODEL_MIN_BYTES) return candidate;
+    } catch {}
+  }
+  // Speaky v1.1.x installs: models live in the old install dir under old ids
+  return findLegacyModelFile(entry);
 }
 
 export function isModelInstalled(entry: ModelCatalogEntry): boolean {
-  try {
-    const file = path.join(modelDir(entry), ggmlFileOf(entry));
-    if (fs.existsSync(file) && fs.statSync(file).size > 1024 * 1024) return true;
-    // Soft migration: accept models installed under the legacy whisper.cpp dir
-    const legacy = path.join(legacyModelDir(entry), ggmlFileOf(entry));
-    if (fs.existsSync(legacy) && fs.statSync(legacy).size > 1024 * 1024) return true;
-    // Speaky v1.1.x installs: models live in the old install dir under old ids
-    return Boolean(findLegacyModelFile(entry));
-  } catch {
-    return false;
-  }
+  return findModelFile(entry) !== undefined;
 }
 
-/** Absolute path to the ggml model file if installed */
-export function getInstalledModelPath(modelId?: string): string | undefined {
-  const resolveFor = (entry: ModelCatalogEntry): string | undefined => {
-    const current = path.join(modelDir(entry), ggmlFileOf(entry));
-    if (fs.existsSync(current)) return current;
-    const legacy = path.join(legacyModelDir(entry), ggmlFileOf(entry));
-    if (fs.existsSync(legacy)) return legacy;
-    return findLegacyModelFile(entry);
-  };
-
+/** The entry for modelId if installed, else the first installed catalog entry */
+function pickInstalled(modelId?: string): ModelCatalogEntry | undefined {
   const entry = modelId ? getCatalogEntry(modelId) : undefined;
-  if (entry && isModelInstalled(entry)) {
-    return resolveFor(entry);
-  }
-  // Fall back to any installed catalog model
-  for (const e of MODEL_CATALOG) {
-    if (isModelInstalled(e)) {
-      return resolveFor(e);
-    }
-  }
-  return undefined;
+  if (entry && isModelInstalled(entry)) return entry;
+  return MODEL_CATALOG.find(isModelInstalled);
+}
+
+export function getInstalledModelEngine(modelId?: string): LocalEngine | undefined {
+  return pickInstalled(modelId)?.engine as LocalEngine | undefined;
+}
+
+/** Absolute path to the model file if installed (main artifact for multi-file models) */
+export function getInstalledModelPath(modelId?: string): string | undefined {
+  const entry = pickInstalled(modelId);
+  return entry ? findModelFile(entry) : undefined;
 }
 
 export function getCatalogStatus(): InstalledModelInfo[] {
@@ -326,17 +327,141 @@ export function resolveCustomModelFile(custom: CustomLocalModel): string | undef
 
 /* ── Download (Node-side, killable, resumable, no Python) ─────────── */
 
-let activeDownload: { cancel: () => void } | null = null;
+/** Download every artifact of an entry (one HF file, or the tinyasr set) */
+function modelFileList(entry: ModelCatalogEntry): ModelFileSource[] {
+  if (entry.files && entry.files.length > 0) return entry.files;
+  if (!entry.huggingfaceId) return [];
+  const file = ggmlFileOf(entry);
+  return [{ url: `https://huggingface.co/${entry.huggingfaceId}/resolve/main/${file}`, file }];
+}
 
+const MODEL_MIN_BYTES = 1024 * 1024;
 const DOWNLOAD_MAX_ATTEMPTS = 8;
+/** A transfer that delivers nothing for this long is dropped; retry resumes it */
+const DOWNLOAD_STALL_MS = 60000;
 
 /** Map electron.net error codes to user-friendly messages */
 function describeNetError(err: any): string {
   const msg = String(err?.message || err || '');
   if (/ERR_SSL_PROTOCOL_ERROR|ERR_CERT/i.test(msg)) return 'Ошибка SSL-соединения с HuggingFace';
   if (/ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_/i.test(msg)) return 'Нет соединения — докачка продолжится автоматически';
-  if (/ERR_NAME_NOT_RESOLVED/i.test(msg)) return 'DNS не résolved — проверьте интернет';
+  if (/ERR_NAME_NOT_RESOLVED/i.test(msg)) return 'DNS не разрешён — проверьте интернет';
   return msg || 'Сетевая ошибка';
+}
+
+/** One URL → part file. Resumes from its current size, retries with backoff. */
+function downloadOneUrl(opts: {
+  url: string;
+  partFile: string;
+  fallbackBytes: number;
+  /** called with a function that aborts this transfer, or null when it settles */
+  onAbortable: (abort: (() => void) | null) => void;
+  onBytes: (received: number, total: number) => void;
+}): Promise<void> {
+  const { url, partFile, fallbackBytes, onAbortable, onBytes } = opts;
+  return new Promise<void>((resolve, reject) => {
+    // A retry scheduled before cancel must not resurrect the download
+    let dead = false;
+    let retryTimer: NodeJS.Timeout | null = null;
+    const attempt = (tryIndex: number): void => {
+      if (dead) return;
+      if (tryIndex >= DOWNLOAD_MAX_ATTEMPTS) {
+        reject(new Error('Скачивание не удалось — проверьте соединение'));
+        return;
+      }
+      const offset = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
+      let received = offset;
+      let total = 0;
+      let settled = false;
+      let stallTimer: NodeJS.Timeout | null = null;
+      let req: Electron.ClientRequest | null = null;
+      let stream = fs.createWriteStream(partFile, { flags: offset > 0 ? 'a' : 'w' });
+      // A disk error must fail the attempt (retry), not crash the process
+      stream.on('error', (err) => retry(err));
+
+      const clearStall = () => {
+        if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
+      };
+      const settle = () => {
+        settled = true;
+        clearStall();
+        onAbortable(null);
+        try { stream.close(); } catch {}
+      };
+      const armStall = () => {
+        clearStall();
+        stallTimer = setTimeout(() => retry(new Error('нет данных 60 с')), DOWNLOAD_STALL_MS);
+        stallTimer.unref?.();
+      };
+      const retry = (err?: any) => {
+        if (settled) return;
+        settle();
+        console.warn('[Model] download retry', tryIndex + 1, describeNetError(err));
+        retryTimer = setTimeout(() => attempt(tryIndex + 1), Math.min(30000, 2000 * Math.pow(2, tryIndex)));
+      };
+
+      // Cancel must settle right here: net.abort() alone can leave the stream
+      // open and the promise pending forever.
+      onAbortable(() => {
+        if (settled) return;
+        dead = true;
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        settle();
+        try { req?.abort(); } catch {}
+        reject(new Error('Скачивание отменено'));
+      });
+
+      try {
+        req = net.request({ url, redirect: 'follow' });
+        req.setHeader('User-Agent', 'Dictori/1.0');
+        if (offset > 0) req.setHeader('Range', `bytes=${offset}-`);
+        armStall();
+
+        req.on('response', (response) => {
+          const status = response.statusCode || 0;
+          if (offset > 0 && status === 200) {
+            // Server ignored Range — restart the file
+            try { stream.close(); } catch {}
+            stream = fs.createWriteStream(partFile, { flags: 'w' });
+            stream.on('error', (err) => retry(err));
+            received = 0;
+          } else if (status < 200 || status >= 300) {
+            retry(new Error(`HTTP ${status}`));
+            return;
+          }
+          const lenHeader = parseInt(response.headers['content-length'] as string, 10);
+          total = received + (Number.isFinite(lenHeader) && lenHeader > 0 ? lenHeader : fallbackBytes);
+          onBytes(received, total);
+          armStall();
+
+          response.on('data', (chunk: Buffer) => {
+            if (settled) return;
+            received += chunk.length;
+            stream.write(chunk);
+            onBytes(received, total);
+            armStall();
+          });
+          response.on('end', () => {
+            if (settled) return;
+            stream.end(() => {
+              if (settled) return;
+              // The server may end the body early without an error — validate size
+              const size = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
+              if (total > 0 && size < total) { retry(new Error('соединение оборвалось')); return; }
+              settle();
+              resolve();
+            });
+          });
+          response.on('error', retry);
+        });
+        req.on('error', retry);
+        req.end();
+      } catch (err) {
+        retry(err);
+      }
+    };
+    attempt(0);
+  });
 }
 
 export function downloadModel(
@@ -344,140 +469,57 @@ export function downloadModel(
   onProgress: (ev: ModelProgressEvent) => void
 ): { promise: Promise<void>; cancel: () => void } {
   const entry = getCatalogEntry(modelId);
-  if (!entry || !entry.huggingfaceId) {
+  const files = entry ? modelFileList(entry) : [];
+  if (!entry || files.length === 0) {
     return { promise: Promise.reject(new Error(`Unknown model: ${modelId}`)), cancel: () => {} };
   }
 
-  const dest = path.join(modelDir(entry), ggmlFileOf(entry));
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const partFile = dest + '.part';
-  const url = `https://huggingface.co/${entry.huggingfaceId}/resolve/main/${ggmlFileOf(entry)}`;
-
+  const dir = modelDir(entry);
+  fs.mkdirSync(dir, { recursive: true });
   let cancelled = false;
-  let request: Electron.ClientRequest | null = null;
+  let abortCurrent: (() => void) | null = null;
   const cancel = () => {
     cancelled = true;
-    try { request?.abort(); } catch {}
+    abortCurrent?.();
   };
 
-  const promise = new Promise<void>((resolve, reject) => {
-    /* Resume-aware attempt: continues from partFile size via Range header. */
-    const attempt = (tryIndex: number, fileOffset: number, lastError?: string): void => {
-      if (cancelled) {
-        reject(new Error('Скачивание отменено'));
-        return;
-      }
-      if (tryIndex >= DOWNLOAD_MAX_ATTEMPTS) {
-        reject(new Error(`Скачивание не удалось после ${DOWNLOAD_MAX_ATTEMPTS} попыток${lastError ? ': ' + lastError : ''}`));
-        return;
-      }
-      if (tryIndex > 0) {
-        // Backoff before retry: 2s, 4s, 8s... capped at 30s
-        const delay = Math.min(30000, 2000 * Math.pow(2, tryIndex - 1));
-        setTimeout(() => {
-          if (!cancelled) attempt(tryIndex + 1, fs.existsSync(partFile) ? fs.statSync(partFile).size : 0);
-        }, delay);
-        return;
-      }
-
-      let received = fileOffset;
-      let expectedTotal = 0;
+  const promise = (async () => {
+    for (let i = 0; i < files.length; i++) {
+      if (cancelled) throw new Error('Скачивание отменено');
+      const f = files[i];
+      const dest = path.join(dir, f.file);
+      const partFile = dest + '.part';
       let lastEmit = 0;
-      let fileStream: fs.WriteStream | null = fs.createWriteStream(partFile, { flags: fileOffset > 0 ? 'a' : 'w' });
-      let settled = false;
-
-      const failOver = (err: any) => {
-        if (settled) return;
-        settled = true;
-        try { fileStream?.close(); } catch {}
-        fileStream = null;
-        try { request?.abort(); } catch {}
-        request = null;
-        attempt(tryIndex + 1, fs.existsSync(partFile) ? fs.statSync(partFile).size : 0, describeNetError(err));
-      };
-
-      const emitProgress = (force = false) => {
-        if (!expectedTotal) return;
-        const now = Date.now();
-        if (force || now - lastEmit > 250) {
+      await downloadOneUrl({
+        url: f.url,
+        partFile,
+        fallbackBytes: Math.max(1, Math.round((entry.sizeMB * 1048576) / files.length)),
+        onAbortable: (fn) => { abortCurrent = fn; },
+        onBytes: (received, total) => {
+          const now = Date.now();
+          if (now - lastEmit < 250) return;
           lastEmit = now;
+          const frac = total > 0 ? received / total : 0;
           onProgress({
             modelId,
             state: 'downloading',
-            percent: Math.min(99.5, Math.round((received / expectedTotal) * 1000) / 10),
+            percent: Math.min(99.5, Math.round(((i + frac) / files.length) * 1000) / 10),
             receivedMB: Math.round((received / 1048576) * 10) / 10
           });
         }
-      };
-
-      try {
-        request = net.request({ url, redirect: 'follow' });
-        request.setHeader('User-Agent', 'Dictori/1.0');
-        if (fileOffset > 0) {
-          request.setHeader('Range', `bytes=${fileOffset}-`);
-        }
-
-        request.on('response', (response) => {
-          const status = response.statusCode || 0;
-          // 200 = server ignored Range (full body): restart from scratch
-          if (fileOffset > 0 && status === 200) {
-            try { fileStream?.close(); } catch {}
-            fileStream = fs.createWriteStream(partFile, { flags: 'w' });
-            received = 0;
-            fileOffset = 0;
-          } else if (status < 200 || status >= 300) {
-            failOver(new Error(`HuggingFace вернул HTTP ${status}`));
-            return;
-          }
-
-          const lenHeader = parseInt(response.headers['content-length'] as string, 10);
-          expectedTotal =
-            received + (Number.isFinite(lenHeader) && lenHeader > 0 ? lenHeader : entry.sizeMB * 1048576);
-          emitProgress(true);
-
-          response.on('data', (chunk: Buffer) => {
-            received += chunk.length;
-            if (fileStream) fileStream.write(chunk);
-            emitProgress();
-          });
-
-          response.on('end', () => {
-            if (settled) return;
-            settled = true;
-            fileStream?.end(() => {
-              fileStream = null;
-              if (cancelled) { reject(new Error('Скачивание отменено')); return; }
-              // Server may end the body early without an error — validate size
-              const size = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
-              if (expectedTotal && size < expectedTotal) {
-                attempt(tryIndex + 1, size, `соединение оборвалось на ${Math.round(size / 1048576)}МБ`);
-                return;
-              }
-              try {
-                fs.renameSync(partFile, dest);
-                onProgress({ modelId, state: 'done', percent: 100 });
-                resolve();
-              } catch (err: any) {
-                reject(err);
-              }
-            });
-          });
-
-          response.on('error', failOver);
-        });
-
-        request.on('error', failOver);
-        request.end();
-      } catch (err: any) {
-        failOver(err);
+      });
+      if (f.gz) {
+        // Unpack in place: the engine expects the plain .tzf / .onnx names
+        fs.writeFileSync(dest, gunzipSync(fs.readFileSync(partFile)));
+        fs.unlinkSync(partFile);
+      } else {
+        fs.renameSync(partFile, dest);
       }
-    };
+    }
+    onProgress({ modelId, state: 'done', percent: 100 });
+  })();
 
-    attempt(0, fs.existsSync(partFile) ? fs.statSync(partFile).size : 0);
-  });
-
-  activeDownload = { cancel };
-  return { promise, cancel: () => activeDownload?.cancel() };
+  return { promise, cancel };
 }
 
 export function removeModel(modelId: string): void {

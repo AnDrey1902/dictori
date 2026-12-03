@@ -88,7 +88,16 @@ export interface PromptTemplate {
  * (resources/transcribe) — no Python required. Legacy python engines are kept
  * only for reading old custom-model registrations.
  */
-export type ModelEngine = 'whisper.cpp' | 'transcribe.cpp' | 'faster-whisper' | 'gigaam' | 'sherpa-onnx' | 'onnx-asr';
+export type ModelEngine = 'whisper.cpp' | 'transcribe.cpp' | 'tinyasr' | 'faster-whisper' | 'gigaam' | 'sherpa-onnx' | 'onnx-asr';
+
+/** One downloadable artifact of a catalog entry (multi-file engines) */
+export interface ModelFileSource {
+  url: string;
+  /** file name inside the model folder; the engine expects exactly this name */
+  file: string;
+  /** the download is gzip-compressed and must be unpacked to `file` */
+  gz?: boolean;
+}
 
 export interface ModelCatalogEntry {
   id: string;
@@ -98,6 +107,8 @@ export interface ModelCatalogEntry {
   huggingfaceId?: string;
   /** exact file inside the HF repo (single-file ggml models) */
   hfFile?: string;
+  /** explicit artifacts for engines that need several files (overrides HF download) */
+  files?: ModelFileSource[];
   languages: string[];
   /** approximate download size in megabytes */
   sizeMB: number;

@@ -36,6 +36,7 @@ type ProgressMap = Record<string, { state: string; percent?: number }>;
 const engineLabel: Record<ModelEngine, string> = {
   'whisper.cpp': 'whisper.cpp',
   'transcribe.cpp': 'transcribe.cpp',
+  tinyasr: 'tinyasr',
   'faster-whisper': 'faster-whisper',
   'gigaam': 'GigaAM',
   'sherpa-onnx': 'sherpa-onnx',

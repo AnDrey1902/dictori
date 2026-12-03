@@ -55,6 +55,23 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   }
 ];
 
+const TINYASR_BASE = 'https://raw.githubusercontent.com/dkaraush/tinyasr/main/models';
+
+MODEL_CATALOG.push({
+  id: 'tinyasr-en-ru-uk',
+  name: 'tinyasr en-ru-uk (63M)',
+  engine: 'tinyasr',
+  hfFile: 'en-ru-uk.tzf',
+  files: [
+    { url: `${TINYASR_BASE}/en-ru-uk.tzf.gz`, file: 'en-ru-uk.tzf', gz: true },
+    { url: `${TINYASR_BASE}/silero_vad.onnx.gz`, file: 'silero_vad.onnx', gz: true }
+  ],
+  languages: ['ru', 'en', 'uk'],
+  sizeMB: 34,
+  description: 'Английский, русский и украинский в одной крошечной модели (63M, ~46 МБ в RAM). WER: ru 5.5 / uk 6.1 / en 7.6 (FLEURS). Своя пунктуация и таймстемпы, работает на CPU.',
+  requires: 'tinyasr'
+});
+
 export function getCatalogEntry(modelId: string): ModelCatalogEntry | undefined {
   return MODEL_CATALOG.find((m) => m.id === modelId);
 }

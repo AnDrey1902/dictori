@@ -8,9 +8,8 @@ import { TranscriptionResult } from './sttService';
 import { storage } from './storage';
 import {
   getWhisperCliPath,
-  getWhisperServerPath,
   getTranscribeDllDir,
-  isWhisperCliAvailable,
+  getTinyasrDllDir,
   getInstalledModelPath,
   getInstalledModelEngine,
   findCustomModel,
@@ -18,7 +17,7 @@ import {
 } from './modelManager';
 
 /**
- * Local transcription orchestrator. Two bundled engines, no Python:
+ * Local transcription orchestrator. Three bundled engines, no Python:
  *  - whisper.cpp   → spawns bundled whisper-cli.exe (one process per dictation)
  *  - transcribe.cpp → worker thread keeps transcribe.dll + model in RAM (fast warm runs)
  * Input: 16kHz mono PCM WAV (produced by the renderer recorder).
@@ -37,7 +36,7 @@ export async function checkLocalWhisperAvailable(): Promise<{ available: boolean
 
 function resolveModel(
   modelId?: string
-): { file: string; engine: 'whisper.cpp' | 'transcribe.cpp' } | undefined {
+): { file: string; engine: 'whisper.cpp' | 'transcribe.cpp' | 'tinyasr' } | undefined {
   const custom = modelId ? findCustomModel(modelId) : undefined;
   if (custom) {
     const file = resolveCustomModelFile(custom);
@@ -54,7 +53,7 @@ function resolveModel(
   return undefined;
 }
 
-/* ── transcribe.cpp (koffi worker) ─────────────────────────────────── */
+/* ── koffi engines (worker threads) ────────────────────────────────── */
 
 interface PendingRequest {
   resolve: (value: any) => void;
@@ -62,88 +61,136 @@ interface PendingRequest {
   timer: NodeJS.Timeout;
 }
 
-let worker: Worker | null = null;
-let workerReady = false;
-let pending: PendingRequest | null = null;
-let seqCounter = 0;
+interface EngineClient {
+  run(modelFile: string, samples: Float32Array, language: string): Promise<any>;
+  stop(): void;
+  isBusy(): boolean;
+}
 
-function getWorker(): Promise<Worker> {
-  if (worker) return Promise.resolve(worker);
-  const dllDir = getTranscribeDllDir();
-  if (!fs.existsSync(path.join(dllDir, 'transcribe.dll'))) {
-    return Promise.reject(new Error('transcribe.dll не найден в комплекте приложения'));
-  }
-  return new Promise((resolve, reject) => {
-    // Bundled main.js lives in dist-electron/ while the worker entry is emitted
-    // to dist-electron/services/ — try both layouts. Worker threads cannot load
-    // scripts from inside app.asar, so remap to the unpacked copy on disk.
-    const candidates = process.env.SPEAKY_TRANSCRIBE_WORKER
-      ? [process.env.SPEAKY_TRANSCRIBE_WORKER]
-      : [
-          path.join(__dirname, 'services', 'transcribeWorker.js'),
-          path.join(__dirname, 'transcribeWorker.js')
-        ];
-    const unpack = (p: string) => p.replace('app.asar', 'app.asar.unpacked');
-    const workerPath = candidates.map(unpack).find((p) => fs.existsSync(p));
-    if (!workerPath) {
-      reject(new Error(`transcribeWorker.js не найден (${candidates.join('; ')})`));
-      return;
+/**
+ * One native engine: its dll + worker thread, with the model kept in RAM.
+ * Both engines speak the same small protocol (open → run → result), so the
+ * payloads are supersets and each worker reads only its own keys.
+ */
+function createEngineClient(opts: {
+  name: string;
+  dllDir: () => string;
+  dllFile: string;
+  /** env override for the worker entry (e2e tests) */
+  workerEnv: string;
+  workerFile: string;
+}): EngineClient {
+  let worker: Worker | null = null;
+  let pending: PendingRequest | null = null;
+  let seq = 0;
+
+  function getWorker(): Promise<Worker> {
+    if (worker) return Promise.resolve(worker);
+    const dllDir = opts.dllDir();
+    if (!fs.existsSync(path.join(dllDir, opts.dllFile))) {
+      return Promise.reject(new Error(`${opts.dllFile} не найден в комплекте приложения`));
     }
-    const w = new Worker(workerPath, {
-      workerData: { dllDir }
-    });
-    let settled = false;
-    w.on('message', (msg: any) => {
-      if (msg.type === 'hello') {
-        if (!settled) { settled = true; resolve(w); }
-      } else if (msg.type === 'ready') {
-        workerReady = true;
-        if (!settled) { settled = true; resolve(w); }
-      } else if (msg.type === 'error') {
-        if (!settled) { settled = true; reject(new Error(msg.message)); }
-        else if (pending) {
-          clearTimeout(pending.timer);
-          const p = pending;
-          pending = null;
-          p.reject(new Error(msg.message));
-        }
-      } else if (msg.type === 'result' || msg.type === 'closed') {
-        if (pending) {
-          clearTimeout(pending.timer);
-          const p = pending;
-          pending = null;
-          if (msg.type === 'result') p.resolve(msg);
-          else p.resolve({ text: '', detectedLanguage: '', backend: '' });
-        }
+    return new Promise((resolve, reject) => {
+      // Bundled main.js lives in dist-electron/ while the worker entry is emitted
+      // to dist-electron/services/ — try both layouts. Worker threads cannot load
+      // scripts from inside app.asar, so remap to the unpacked copy on disk.
+      const override = process.env[opts.workerEnv];
+      const candidates = override
+        ? [override]
+        : [path.join(__dirname, 'services', opts.workerFile), path.join(__dirname, opts.workerFile)];
+      const workerPath = candidates
+        .map((p) => p.replace('app.asar', 'app.asar.unpacked'))
+        .find((p) => fs.existsSync(p));
+      if (!workerPath) {
+        reject(new Error(`${opts.workerFile} не найден (${candidates.join('; ')})`));
+        return;
       }
-    });
-    w.on('error', (err) => {
-      if (!settled) { settled = true; reject(err); }
-      worker = null;
-      workerReady = false;
-    });
-    w.on('exit', () => {
-      if (worker === w) { worker = null; workerReady = false; }
-      if (pending) {
+      const w = new Worker(workerPath, { workerData: { dllDir } });
+      let settled = false;
+      const fail = (err: Error) => {
+        if (!settled) { settled = true; reject(err); return; }
+        if (!pending) return;
         clearTimeout(pending.timer);
         const p = pending;
         pending = null;
-        p.reject(new Error('Движок transcribe.cpp остановлен'));
-      }
+        p.reject(err);
+      };
+      w.on('message', (msg: any) => {
+        if (msg.type === 'hello' || msg.type === 'ready') {
+          if (!settled) { settled = true; resolve(w); }
+        } else if (msg.type === 'error') {
+          fail(new Error(msg.message));
+        } else if (msg.type === 'result' || msg.type === 'closed') {
+          if (!pending) return;
+          clearTimeout(pending.timer);
+          const p = pending;
+          pending = null;
+          p.resolve(msg.type === 'result' ? msg : { text: '', detectedLanguage: '', backend: '' });
+        }
+      });
+      w.on('error', (err) => {
+        if (worker === w) worker = null;
+        fail(err);
+      });
+      w.on('exit', () => {
+        if (worker === w) worker = null;
+        fail(new Error(`Движок ${opts.name} остановлен`));
+      });
+      worker = w;
     });
-    worker = w;
-  });
-}
+  }
 
-function stopWorker(): void {
-  cancelEngineIdleUnload();
-  if (worker) {
+  function stop(): void {
+    if (!worker) return;
     const w = worker;
     worker = null;
-    workerReady = false;
     w.postMessage({ type: 'close' });
     setTimeout(() => { try { w.terminate(); } catch {} }, 2000).unref?.();
   }
+
+  async function run(modelFile: string, samples: Float32Array, language: string): Promise<any> {
+    const w = await getWorker();
+    return new Promise<any>((resolve, reject) => {
+      if (pending) { // runs are serialized by withEngineLock; keep the last one honest
+        clearTimeout(pending.timer);
+        pending.reject(new Error('Прервано новым запросом'));
+      }
+      const timer = setTimeout(() => {
+        pending = null;
+        // A hung run would block the worker forever — drop it; the next run reloads
+        stop();
+        reject(new Error(`Таймаут распознавания ${opts.name}`));
+      }, RUN_TIMEOUT_MS);
+      pending = { resolve, reject, timer };
+      w.postMessage({ type: 'open', modelPath: modelFile, language });
+      w.postMessage({ type: 'run', modelPath: modelFile, samples, language, seq: ++seq });
+    });
+  }
+
+  return { run, stop, isBusy: () => pending !== null };
+}
+
+const transcribeCpp = createEngineClient({
+  name: 'transcribe.cpp',
+  dllDir: getTranscribeDllDir,
+  dllFile: 'transcribe.dll',
+  workerEnv: 'SPEAKY_TRANSCRIBE_WORKER',
+  workerFile: 'transcribeWorker.js'
+});
+
+const tinyasr = createEngineClient({
+  name: 'tinyasr',
+  dllDir: getTinyasrDllDir,
+  dllFile: 'tinyasr.dll',
+  workerEnv: 'SPEAKY_TINYASR_WORKER',
+  workerFile: 'tinyasrWorker.js'
+});
+
+/** Free both engines (idle timeout / app quit) */
+function stopEngineWorkers(): void {
+  cancelEngineIdleUnload();
+  transcribeCpp.stop();
+  tinyasr.stop();
 }
 
 /* ── Idle unload of the transcribe.cpp model ───────────────────────── */
@@ -160,13 +207,13 @@ function armEngineIdleUnload(): void {
   cancelEngineIdleUnload();
   const minutes = keepWarmMinutes();
   if (minutes <= 0) {
-    stopWorker();
+    stopEngineWorkers();
     return;
   }
   engineIdleTimer = setTimeout(() => {
     engineIdleTimer = null;
-    if (pending) return; // a run is in flight — skip, rescheduled after it completes
-    stopWorker();
+    if (transcribeCpp.isBusy() || tinyasr.isBusy()) return; // a run is in flight
+    stopEngineWorkers();
   }, minutes * 60000);
   (engineIdleTimer as any).unref?.();
 }
@@ -179,32 +226,16 @@ function withEngineLock<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function transcribeWithTranscribeCpp(
+async function transcribeWithEngine(
+  client: EngineClient,
   modelFile: string,
   samples: Float32Array,
   language: string
 ): Promise<{ text: string; backend: string }> {
   return withEngineLock(async () => {
-    const w = await getWorker();
-
-    const result = await new Promise<any>((resolve, reject) => {
-      const prevPending = pending;
-      if (prevPending) {
-        clearTimeout(prevPending.timer);
-        prevPending.reject(new Error('Прервано новым запросом'));
-      }
-      const timer = setTimeout(() => {
-        pending = null;
-        reject(new Error('Таймаут распознавания transcribe.cpp'));
-      }, RUN_TIMEOUT_MS);
-      pending = { resolve, reject, timer };
-      w.postMessage({ type: 'open', modelPath: modelFile, language });
-      w.postMessage({ type: 'run', samples, seq: ++seqCounter });
-    });
-
+    const result = await client.run(modelFile, samples, language);
     // Model stays in RAM for follow-up dictations; unloaded after idle timeout
     armEngineIdleUnload();
-
     return { text: String(result.text || ''), backend: String(result.backend || '') };
   });
 }
@@ -463,19 +494,22 @@ export async function transcribeAudioLocal(
   const { file: modelFile, engine } = resolved;
 
   let text: string;
-  if (engine === 'transcribe.cpp') {
-    // In-process engine: decode WAV → Float32 PCM ourselves
+  if (engine === 'transcribe.cpp' || engine === 'tinyasr') {
+    // In-process engines: decode WAV → Float32 PCM ourselves
     const wav = decodeWavToMono16k(audioBuffer);
     if (!wav) throw new Error('Ожидается WAV PCM16 от рекордера');
     const pcm = resampleLinear(wav.samples, wav.sampleRate);
-    const r = await transcribeWithTranscribeCpp(modelFile, pcm, language);
+    const r = await transcribeWithEngine(
+      engine === 'tinyasr' ? tinyasr : transcribeCpp,
+      modelFile,
+      pcm,
+      language
+    );
     text = r.text;
   } else {
-    const cliPath = getWhisperCliPath();
-    if (!fs.existsSync(cliPath)) {
+    if (!fs.existsSync(getWhisperCliPath())) {
       throw new Error('whisper-cli не найден в комплекте приложения');
     }
-    void cliPath;
     // whisper.cpp needs the wav on disk
     const tempPath = path.join(
       os.tmpdir(),
@@ -501,5 +535,5 @@ export async function transcribeAudioLocal(
 
 /** Free the transcribe.cpp worker (called on app quit) */
 export function shutdownLocalWhisper(): void {
-  stopWorker();
+  stopEngineWorkers();
 }
