@@ -47,8 +47,12 @@ export const FloatingHud: React.FC = () => {
   // VAD auto-stop arrives from the recorder's audio callback, so it is routed
   // through a ref to the latest stop handler.
   const silenceStopRef = useRef<() => void>(() => {});
+  const beginLiveRef = useRef<() => void>(() => {});
+  const endLiveRef = useRef<() => void>(() => {});
+  const liveChunkHandlerRef = useRef<((samples: Float32Array) => void) | null>(null);
   const { isRecording, audioVolume, startRecording, stopRecording, snapshotRecording } = useAudioRecorder({
-    onSilence: () => silenceStopRef.current()
+    onSilence: () => silenceStopRef.current(),
+    onLiveChunk: (samples) => liveChunkHandlerRef.current?.(samples)
   });
   const timerRef = useRef<any>(null);
   const dismissTimerRef = useRef<any>(null);
@@ -117,9 +121,12 @@ export const FloatingHud: React.FC = () => {
     try {
       setHudState('recording');
       soundEffects.playStart();
+      // Open the live session first: the model loads while the mic warms up
+      beginLiveRef.current();
       await startRecording();
       isRecordingRef.current = true;
     } catch (err: any) {
+      endLiveRef.current();
       console.error('[HUD] Error starting recording:', err);
       isRecordingRef.current = false;
       setHudState('error');
@@ -144,6 +151,7 @@ export const FloatingHud: React.FC = () => {
 
     try {
       isRecordingRef.current = false;
+      endLiveRef.current();
       const audioBlob = await stopRecording();
 
       if (!audioBlob || audioBlob.size < 800) {
@@ -203,6 +211,7 @@ export const FloatingHud: React.FC = () => {
 
     if (isRecordingRef.current) {
       isRecordingRef.current = false;
+      endLiveRef.current();
       stopRecording(); // stop and discard audio
     }
     soundEffects.playStop();
@@ -273,8 +282,80 @@ export const FloatingHud: React.FC = () => {
   const [partialText, setPartialText] = useState('');
   const partialInFlightRef = useRef(false);
 
+  // Live streaming (tinyasr): one session per take, text arrives while speaking.
+  // When it is unavailable the snapshot preview below stays in charge.
+  const [livePreviewActive, setLivePreviewActive] = useState(false);
+  const liveModeRef = useRef<'off' | 'pending' | 'on'>('off');
+  const liveChunksRef = useRef<ArrayBuffer[]>([]);
+  const liveBusyRef = useRef(false);
+
+  const liveOff = () => liveModeRef.current === 'off';
+
+  const drainLive = async () => {
+    if (liveBusyRef.current) return;
+    liveBusyRef.current = true;
+    try {
+      while (liveChunksRef.current.length > 0 && !liveOff()) {
+        const pcm = liveChunksRef.current.shift()!;
+        const res = await window.speakyAPI?.livePush?.(pcm);
+        if (liveOff()) break;
+        const text = [res?.committed, res?.partial].filter(Boolean).join(' ');
+        if (text && isRecordingRef.current) setPartialText(text);
+      }
+    } catch {
+      // Preview is best-effort: a failed push must never disturb dictation.
+    } finally {
+      liveBusyRef.current = false;
+    }
+  };
+
+  liveChunkHandlerRef.current = (samples: Float32Array) => {
+    if (liveModeRef.current === 'off') return;
+    const pcm = samples.buffer.slice(
+      samples.byteOffset,
+      samples.byteOffset + samples.byteLength
+    ) as ArrayBuffer;
+    liveChunksRef.current.push(pcm);
+    // A slow engine must not grow memory without bound
+    if (liveChunksRef.current.length > 60) {
+      liveChunksRef.current.splice(0, liveChunksRef.current.length - 60);
+    }
+    void drainLive();
+  };
+
+  beginLiveRef.current = () => {
+    if (!window.speakyAPI?.liveStart || !window.speakyAPI?.livePush) return;
+    liveModeRef.current = 'pending';
+    liveChunksRef.current = [];
+    void window.speakyAPI
+      .liveStart()
+      .then((res: { ok: boolean }) => {
+        if (liveModeRef.current !== 'pending') return;
+        if (!res?.ok) {
+          liveModeRef.current = 'off';
+          liveChunksRef.current = [];
+          return;
+        }
+        liveModeRef.current = 'on';
+        setLivePreviewActive(true);
+        void drainLive();
+      })
+      .catch(() => {
+        liveModeRef.current = 'off';
+        liveChunksRef.current = [];
+      });
+  };
+
+  endLiveRef.current = () => {
+    if (liveModeRef.current === 'off') return;
+    liveModeRef.current = 'off';
+    liveChunksRef.current = [];
+    setLivePreviewActive(false);
+    void window.speakyAPI?.liveStop?.();
+  };
+
   useEffect(() => {
-    if (!isRecording || !window.speakyAPI?.transcribePartial) {
+    if (!isRecording || livePreviewActive || !window.speakyAPI?.transcribePartial) {
       setPartialText('');
       return;
     }
@@ -301,7 +382,7 @@ export const FloatingHud: React.FC = () => {
     return () => {
       clearInterval(timer);
     };
-  }, [isRecording, snapshotRecording]);
+  }, [isRecording, snapshotRecording, livePreviewActive]);
 
   useEffect(() => {
     if (!window.speakyAPI) return;
@@ -528,7 +609,10 @@ export const FloatingHud: React.FC = () => {
             ) : partialText ? (
               <div className="flex items-center gap-1.5 px-1 max-w-[190px] text-white/85">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
-                <span className="text-[11px] leading-tight truncate">{partialText}</span>
+                {/* While speaking the newest words matter most */}
+                <span className="text-[11px] leading-tight truncate">
+                  {partialText.length > 70 ? `…${partialText.slice(-70)}` : partialText}
+                </span>
               </div>
             ) : (
               /* Equalizer waveform */

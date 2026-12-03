@@ -4,6 +4,11 @@ import { encodeWAV } from '../utils/audioUtils';
 export interface AudioRecorderOptions {
   /** Called once when the VAD hears a long pause after speech (auto-stop). */
   onSilence?: () => void;
+  /**
+   * 16 kHz mono PCM blocks (~0.6 s each) emitted while recording, for live
+   * streaming recognition. Best-effort: dropping blocks only affects preview.
+   */
+  onLiveChunk?: (samples: Float32Array) => void;
 }
 
 export interface UseAudioRecorderReturn {
@@ -25,6 +30,8 @@ const SILENCE_STOP_MS = 3000;
 const PRE_ROLL_SEC = 0.25;
 /** Audio kept after the last voiced frame, so word tails are not clipped. */
 const TAIL_SEC = 0.35;
+/** Live streaming block size: 0.6 s keeps the decoder ahead of real time. */
+const LIVE_CHUNK_SEC = 0.6;
 
 interface VadState {
   started: boolean;
@@ -73,6 +80,11 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
   // Mirror of the callback reachable from the audio thread without re-binding it.
   const silenceHandlerRef = useRef<(() => void) | undefined>(options.onSilence);
   silenceHandlerRef.current = options.onSilence;
+
+  const liveHandlerRef = useRef<((samples: Float32Array) => void) | undefined>(options.onLiveChunk);
+  liveHandlerRef.current = options.onLiveChunk;
+  const liveAccRef = useRef<Float32Array[]>([]);
+  const liveAccLenRef = useRef<number>(0);
 
   const updateVolume = useCallback(() => {
     if (!analyserRef.current || !isRecordingRef.current) {
@@ -148,12 +160,28 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
       chunkRef.current = [];
+      liveAccRef.current = [];
+      liveAccLenRef.current = 0;
       vadRef.current = freshVad();
       autoStopFiredRef.current = false;
       processor.onaudioprocess = (e) => {
         if (!isRecordingRef.current) return;
         const data = e.inputBuffer.getChannelData(0);
-        chunkRef.current.push(new Float32Array(data));
+        const copy = new Float32Array(data);
+        chunkRef.current.push(copy);
+
+        // Live streaming tap: 16 kHz blocks go out while the user is still speaking
+        const onLiveChunk = liveHandlerRef.current;
+        if (onLiveChunk) {
+          liveAccRef.current.push(resampleLinear(copy, audioCtx.sampleRate, 16000));
+          liveAccLenRef.current += Math.floor(copy.length * (16000 / audioCtx.sampleRate));
+          if (liveAccLenRef.current >= 16000 * LIVE_CHUNK_SEC) {
+            const block = concatChunks(liveAccRef.current);
+            liveAccRef.current = [];
+            liveAccLenRef.current = 0;
+            onLiveChunk(block);
+          }
+        }
 
         const vad = vadRef.current;
         vad.totalSamples += data.length;
@@ -235,6 +263,8 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
       const audioCtx = audioContextRef.current;
       const chunks = chunkRef.current;
       chunkRef.current = [];
+      liveAccRef.current = [];
+      liveAccLenRef.current = 0;
 
       // Small delay lets the last onaudioprocess buffer land in chunkRef
       setTimeout(() => {

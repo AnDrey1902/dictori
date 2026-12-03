@@ -62,9 +62,13 @@ interface PendingRequest {
 }
 
 interface EngineClient {
-  run(modelFile: string, samples: Float32Array, language: string): Promise<any>;
+  run(modelFile: string, samples: Float32Array, language: string, beam?: number): Promise<any>;
   stop(): void;
   isBusy(): boolean;
+  /** Fire-and-forget message (live sessions bypass the run lock) */
+  post(msg: any): Promise<void>;
+  /** Worker messages not tied to a run (live session results) */
+  subscribe(cb: (msg: any) => void): void;
 }
 
 /**
@@ -83,6 +87,7 @@ function createEngineClient(opts: {
   let worker: Worker | null = null;
   let pending: PendingRequest | null = null;
   let seq = 0;
+  const subscribers = new Set<(msg: any) => void>();
 
   function getWorker(): Promise<Worker> {
     if (worker) return Promise.resolve(worker);
@@ -136,8 +141,20 @@ function createEngineClient(opts: {
         if (worker === w) worker = null;
         fail(new Error(`Движок ${opts.name} остановлен`));
       });
+      for (const cb of subscribers) w.on('message', cb);
       worker = w;
     });
+  }
+
+  function subscribe(cb: (msg: any) => void): void {
+    if (subscribers.has(cb)) return;
+    subscribers.add(cb);
+    worker?.on('message', cb);
+  }
+
+  async function post(msg: any): Promise<void> {
+    const w = await getWorker();
+    w.postMessage(msg);
   }
 
   function stop(): void {
@@ -148,7 +165,7 @@ function createEngineClient(opts: {
     setTimeout(() => { try { w.terminate(); } catch {} }, 2000).unref?.();
   }
 
-  async function run(modelFile: string, samples: Float32Array, language: string): Promise<any> {
+  async function run(modelFile: string, samples: Float32Array, language: string, beam?: number): Promise<any> {
     const w = await getWorker();
     return new Promise<any>((resolve, reject) => {
       if (pending) { // runs are serialized by withEngineLock; keep the last one honest
@@ -163,11 +180,11 @@ function createEngineClient(opts: {
       }, RUN_TIMEOUT_MS);
       pending = { resolve, reject, timer };
       w.postMessage({ type: 'open', modelPath: modelFile, language });
-      w.postMessage({ type: 'run', modelPath: modelFile, samples, language, seq: ++seq });
+      w.postMessage({ type: 'run', modelPath: modelFile, samples, language, beam, seq: ++seq });
     });
   }
 
-  return { run, stop, isBusy: () => pending !== null };
+  return { run, stop, isBusy: () => pending !== null, post, subscribe };
 }
 
 const transcribeCpp = createEngineClient({
@@ -230,10 +247,11 @@ async function transcribeWithEngine(
   client: EngineClient,
   modelFile: string,
   samples: Float32Array,
-  language: string
+  language: string,
+  beam?: number
 ): Promise<{ text: string; backend: string }> {
   return withEngineLock(async () => {
-    const result = await client.run(modelFile, samples, language);
+    const result = await client.run(modelFile, samples, language, beam);
     // Model stays in RAM for follow-up dictations; unloaded after idle timeout
     armEngineIdleUnload();
     return { text: String(result.text || ''), backend: String(result.backend || '') };
@@ -483,7 +501,9 @@ export async function transcribeAudioLocal(
   audioBuffer: Buffer,
   mimeType = 'audio/wav',
   language = 'ru',
-  modelId?: string
+  modelId?: string,
+  /** tinyasr beam width: 4 (default, best quality) or 1 (greedy, live preview) */
+  beam?: number
 ): Promise<TranscriptionResult> {
   const startTime = Date.now();
 
@@ -503,7 +523,8 @@ export async function transcribeAudioLocal(
       engine === 'tinyasr' ? tinyasr : transcribeCpp,
       modelFile,
       pcm,
-      language
+      language,
+      beam
     );
     text = r.text;
   } else {
@@ -531,6 +552,70 @@ export async function transcribeAudioLocal(
     .trim();
 
   return { text: cleaned, durationSeconds: 0, latencyMs };
+}
+
+/* ── Live streaming (tinyasr sessions) ─────────────────────────────── */
+
+let liveWaiter: { resolve: (msg: any) => void; timer: NodeJS.Timeout } | null = null;
+let liveSeq = 0;
+
+// Session answers arrive outside the run protocol; hand them to the caller
+// that is waiting for one (only one live call is outstanding at a time).
+tinyasr.subscribe((msg: any) => {
+  const wait = liveWaiter;
+  if (!wait) return;
+  if (msg.type !== 'sessionText' && msg.type !== 'sessionReady' && msg.type !== 'sessionStopped' && msg.type !== 'error') return;
+  liveWaiter = null;
+  clearTimeout(wait.timer);
+  wait.resolve(msg);
+});
+
+function liveRequest(msg: any, timeoutMs = 20000): Promise<any> {
+  return new Promise((resolve) => {
+    if (liveWaiter) {
+      const prev = liveWaiter;
+      liveWaiter = null;
+      clearTimeout(prev.timer);
+      prev.resolve({ type: 'cancelled' });
+    }
+    const timer = setTimeout(() => { liveWaiter = null; resolve({ type: 'timeout' }); }, timeoutMs);
+    liveWaiter = { resolve, timer };
+    tinyasr.post({ ...msg, seq: ++liveSeq }).catch(() => {
+      if (liveWaiter) { clearTimeout(liveWaiter.timer); liveWaiter = null; }
+      resolve({ type: 'error' });
+    });
+  });
+}
+
+/** Live streaming needs the tinyasr engine (the bundled model supports it) */
+export function isLiveStreamingSupported(modelId?: string): boolean {
+  return resolveModel(modelId)?.engine === 'tinyasr';
+}
+
+export interface LiveStreamUpdate {
+  committed: string;
+  partial: string;
+}
+
+/** Open a tinyasr live session; audio is pushed as it is captured */
+export async function startLiveStream(modelId: string | undefined, language: string): Promise<boolean> {
+  const resolved = resolveModel(modelId);
+  if (!resolved || resolved.engine !== 'tinyasr') return false;
+  const res = await liveRequest({ type: 'sessionStart', modelPath: resolved.file, language });
+  return res.type === 'sessionReady';
+}
+
+/** Push one block of 16 kHz mono PCM; returns the text decoded so far */
+export async function pushLiveAudio(samples: Float32Array): Promise<LiveStreamUpdate> {
+  if (!samples || samples.length === 0) return { committed: '', partial: '' };
+  const res = await liveRequest({ type: 'sessionPush', samples });
+  if (res.type !== 'sessionText') return { committed: '', partial: '' };
+  return { committed: String(res.committed || ''), partial: String(res.partial || '') };
+}
+
+/** Free the live session (preview only — the final pass re-decodes the take) */
+export function stopLiveStream(): void {
+  tinyasr.post({ type: 'sessionStop', seq: ++liveSeq }).catch(() => {});
 }
 
 /** Free the transcribe.cpp worker (called on app quit) */

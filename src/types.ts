@@ -230,6 +230,14 @@ export interface SpeakyAPI {
    */
   transcribePartial?: (audioData: ArrayBuffer, mimeType?: string) => Promise<{ text: string }>;
 
+  /**
+   * Live streaming (tinyasr): a session stays open for the whole recording and
+   * text comes back as audio is pushed. Preview only — never injected.
+   */
+  liveStart?: () => Promise<{ ok: boolean }>;
+  livePush?: (pcm: ArrayBuffer) => Promise<{ committed: string; partial: string }>;
+  liveStop?: () => Promise<{ ok: boolean }>;
+
   /** Local engine availability: bundled whisper-cli binary + at least one downloaded model */
   checkLocalWhisper: () => Promise<{ available: boolean; error?: string }>;
 

@@ -195,8 +195,9 @@ export async function transcribePartial(audioBuffer: Buffer, mimeType = 'audio/w
   if (!modelId) return '';
 
   try {
+    // Greedy decode: a preview must not hold the engine while the final pass waits
     const local = await Promise.race([
-      transcribeAudioLocal(audioBuffer, mimeType, settings.language || 'ru', modelId),
+      transcribeAudioLocal(audioBuffer, mimeType, settings.language || 'ru', modelId, 1),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000))
     ]);
     return local?.text?.trim() || '';

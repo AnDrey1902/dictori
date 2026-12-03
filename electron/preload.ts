@@ -76,6 +76,10 @@ const api = {
     ipcRenderer.invoke('stt:transcribe', audioData, mimeType, mode || 'dictation'),
   transcribePartial: (audioData: ArrayBuffer, mimeType?: string): Promise<{ text: string }> =>
     ipcRenderer.invoke('stt:partial', audioData, mimeType || 'audio/wav'),
+  liveStart: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('stt:live-start'),
+  livePush: (pcm: ArrayBuffer): Promise<{ committed: string; partial: string }> =>
+    ipcRenderer.invoke('stt:live-push', pcm),
+  liveStop: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('stt:live-stop'),
   checkLocalWhisper: (): Promise<{ available: boolean; error?: string }> =>
     ipcRenderer.invoke('stt:check-local'),
 

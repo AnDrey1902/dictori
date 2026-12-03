@@ -19,7 +19,13 @@ import { storage } from './services/storage';
 import { detectActiveContext } from './services/contextDetector';
 import { injectTextUnicode, simulateCopy, rememberForegroundWindow, releaseHeldModifiers } from './services/win32';
 import { transcribeAudio, transcribePartial } from './services/sttService';
-import { checkLocalWhisperAvailable } from './services/localWhisper';
+import {
+  checkLocalWhisperAvailable,
+  isLiveStreamingSupported,
+  startLiveStream,
+  pushLiveAudio,
+  stopLiveStream
+} from './services/localWhisper';
 import { cleanTextRules, refineTextWithLLM, translateTextWithLLM } from './services/llmProcessor';
 import {
   getCatalogStatus,
@@ -970,6 +976,33 @@ function setupIpcHandlers() {
     } catch {
       return { text: '' };
     }
+  });
+
+  // Live text while dictating: the tinyasr engine keeps a session open and
+  // decodes pushed audio as it arrives, so nothing re-decodes the whole take.
+  ipcMain.handle('stt:live-start', async () => {
+    const settings = storage.getSettings();
+    if ((settings.provider || 'groq') !== 'local') return { ok: false };
+    const modelId = settings.localModelId;
+    if (!modelId || !isLiveStreamingSupported(modelId)) return { ok: false };
+    try {
+      return { ok: await startLiveStream(modelId, settings.language || 'ru') };
+    } catch {
+      return { ok: false };
+    }
+  });
+
+  ipcMain.handle('stt:live-push', async (_event, pcm: ArrayBuffer) => {
+    // Copy out of the transport buffer: koffi needs an aligned Float32Array
+    const src = Buffer.from(pcm);
+    const samples = new Float32Array(Math.floor(src.byteLength / 4));
+    for (let i = 0; i < samples.length; i++) samples[i] = src.readFloatLE(i * 4);
+    return pushLiveAudio(samples);
+  });
+
+  ipcMain.handle('stt:live-stop', () => {
+    stopLiveStream();
+    return { ok: true };
   });
 
   ipcMain.handle('stt:check-local', () => checkLocalWhisperAvailable());
