@@ -97,6 +97,10 @@ export interface ModelFileSource {
   file: string;
   /** the download is gzip-compressed and must be unpacked to `file` */
   gz?: boolean;
+  /** expected size of the downloaded artifact in bytes (integrity check) */
+  bytes?: number;
+  /** expected SHA-256 of the downloaded artifact (integrity check) */
+  sha256?: string;
 }
 
 export interface ModelCatalogEntry {
@@ -109,6 +113,10 @@ export interface ModelCatalogEntry {
   hfFile?: string;
   /** explicit artifacts for engines that need several files (overrides HF download) */
   files?: ModelFileSource[];
+  /** expected size of the single HF artifact (`hfFile`) in bytes (integrity check) */
+  bytes?: number;
+  /** expected SHA-256 of the single HF artifact (`hfFile`) (integrity check) */
+  sha256?: string;
   languages: string[];
   /** approximate download size in megabytes */
   sizeMB: number;

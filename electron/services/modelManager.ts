@@ -10,10 +10,117 @@ import {
   ModelFileSource,
   ModelProgressEvent
 } from '../../src/types';
-import { MODEL_CATALOG, getCatalogEntry } from '../../src/modelCatalog';
+import crypto from 'crypto';
+import { MODEL_CATALOG } from '../../src/modelCatalog';
 import { storage } from './storage';
 
-export { MODEL_CATALOG, getCatalogEntry };
+/* ── Catalog: bundled list + optional remote override ────────────── */
+
+/** New models/hashes can ship without an app release; a bad URL falls back to bundled. */
+const REMOTE_CATALOG_URL = 'https://raw.githubusercontent.com/AnDrey1902/dictori/main/model-catalog.json';
+const REMOTE_CATALOG_TIMEOUT_MS = 6000;
+
+let catalog: ModelCatalogEntry[] = MODEL_CATALOG;
+let catalogLoadStarted = false;
+
+export function getCatalogEntry(modelId: string): ModelCatalogEntry | undefined {
+  return catalog.find((m) => m.id === modelId);
+}
+
+/** Known entries in display order (bundled first, remote-only ones appended) */
+export function getModelCatalog(): ModelCatalogEntry[] {
+  return catalog;
+}
+
+function catalogCachePath(): string {
+  return path.join(app.getPath('userData'), 'model-catalog.json');
+}
+
+function isCatalogEntry(v: any): v is ModelCatalogEntry {
+  return Boolean(
+    v &&
+      typeof v.id === 'string' &&
+      typeof v.name === 'string' &&
+      typeof v.engine === 'string' &&
+      Array.isArray(v.languages) &&
+      typeof v.sizeMB === 'number'
+  );
+}
+
+/** Remote entries win per id; bundled entries stay when the remote omits them */
+function mergeCatalog(entries: ModelCatalogEntry[]): ModelCatalogEntry[] {
+  const byId = new Map(MODEL_CATALOG.map((e) => [e.id, e]));
+  for (const entry of entries) {
+    if (!isCatalogEntry(entry)) continue;
+    byId.set(entry.id, { ...byId.get(entry.id), ...entry });
+  }
+  return [...byId.values()];
+}
+
+function readCachedCatalog(): ModelCatalogEntry[] {
+  try {
+    const raw = JSON.parse(fs.readFileSync(catalogCachePath(), 'utf-8'));
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function fetchRemoteCatalog(): Promise<ModelCatalogEntry[]> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value: ModelCatalogEntry[]) => {
+      if (done) return;
+      done = true;
+      resolve(value);
+    };
+    try {
+      const req = net.request({ url: REMOTE_CATALOG_URL, redirect: 'follow' });
+      req.setHeader('User-Agent', 'Dictori/1.0');
+      const timer = setTimeout(() => {
+        try { req.abort(); } catch {}
+        finish([]);
+      }, REMOTE_CATALOG_TIMEOUT_MS);
+      timer.unref?.();
+      req.on('response', (response) => {
+        if ((response.statusCode || 0) !== 200) { clearTimeout(timer); response.resume(); finish([]); return; }
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          clearTimeout(timer);
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+            finish(Array.isArray(parsed) ? parsed : []);
+          } catch {
+            finish([]);
+          }
+        });
+        response.on('error', () => { clearTimeout(timer); finish([]); });
+      });
+      req.on('error', () => { clearTimeout(timer); finish([]); });
+      req.end();
+    } catch {
+      finish([]);
+    }
+  });
+}
+
+/**
+ * Load the remote catalog once per session (cache first, bundled as fallback).
+ * Never throws: a broken catalog must not block installed models.
+ */
+export async function refreshModelCatalog(): Promise<void> {
+  if (catalogLoadStarted) return;
+  catalogLoadStarted = true;
+  const cached = readCachedCatalog();
+  if (cached.length > 0) catalog = mergeCatalog(cached);
+  const remote = await fetchRemoteCatalog();
+  if (remote.length === 0) return;
+  catalog = mergeCatalog(remote);
+  try {
+    fs.writeFileSync(catalogCachePath(), JSON.stringify(remote, null, 2), 'utf-8');
+  } catch {}
+}
 
 /**
  * Dictori local model manager.
@@ -187,7 +294,7 @@ export function isModelInstalled(entry: ModelCatalogEntry): boolean {
 function pickInstalled(modelId?: string): ModelCatalogEntry | undefined {
   const entry = modelId ? getCatalogEntry(modelId) : undefined;
   if (entry && isModelInstalled(entry)) return entry;
-  return MODEL_CATALOG.find(isModelInstalled);
+  return catalog.find(isModelInstalled);
 }
 
 export function getInstalledModelEngine(modelId?: string): LocalEngine | undefined {
@@ -201,7 +308,7 @@ export function getInstalledModelPath(modelId?: string): string | undefined {
 }
 
 export function getCatalogStatus(): InstalledModelInfo[] {
-  const catalog = MODEL_CATALOG.map((entry) => {
+  const entries = catalog.map((entry) => {
     const installed = isModelInstalled(entry);
     const file = installed ? getInstalledModelPath(entry.id) : undefined;
     return {
@@ -227,7 +334,7 @@ export function getCatalogStatus(): InstalledModelInfo[] {
     isCustom: true
   }));
 
-  return [...catalog, ...custom];
+  return [...entries, ...custom];
 }
 
 /* ── Custom models (user-picked ggml files/folders) ──────────────── */
@@ -327,12 +434,26 @@ export function resolveCustomModelFile(custom: CustomLocalModel): string | undef
 
 /* ── Download (Node-side, killable, resumable, no Python) ─────────── */
 
+/** Integrity metadata is optional; a malformed remote value must not block the download */
+function integrityOf(entry: ModelCatalogEntry): Pick<ModelFileSource, 'bytes' | 'sha256'> {
+  const bytes = typeof entry.bytes === 'number' && entry.bytes > 0 ? entry.bytes : undefined;
+  const sha = typeof entry.sha256 === 'string' ? entry.sha256.trim() : '';
+  const sha256 = /^[0-9a-f]{64}$/i.test(sha) ? sha : undefined;
+  return { bytes, sha256 };
+}
+
 /** Download every artifact of an entry (one HF file, or the tinyasr set) */
 function modelFileList(entry: ModelCatalogEntry): ModelFileSource[] {
   if (entry.files && entry.files.length > 0) return entry.files;
   if (!entry.huggingfaceId) return [];
   const file = ggmlFileOf(entry);
-  return [{ url: `https://huggingface.co/${entry.huggingfaceId}/resolve/main/${file}`, file }];
+  return [
+    {
+      url: `https://huggingface.co/${entry.huggingfaceId}/resolve/main/${file}`,
+      file,
+      ...integrityOf(entry)
+    }
+  ];
 }
 
 const MODEL_MIN_BYTES = 1024 * 1024;
@@ -464,6 +585,32 @@ function downloadOneUrl(opts: {
   });
 }
 
+/** Free bytes on the volume holding `dir` (undefined when the API is unavailable) */
+function freeDiskBytes(dir: string): number | undefined {
+  try {
+    const statfsSync = (fs as any).statfsSync;
+    if (typeof statfsSync !== 'function') return undefined;
+    const st = statfsSync(dir);
+    return Number(st.bavail) * Number(st.bsize);
+  } catch {
+    return undefined;
+  }
+}
+
+function sha256File(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(file);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+function formatGB(bytes: number): string {
+  return (bytes / 1073741824).toFixed(1);
+}
+
 export function downloadModel(
   modelId: string,
   onProgress: (ev: ModelProgressEvent) => void
@@ -476,6 +623,20 @@ export function downloadModel(
 
   const dir = modelDir(entry);
   fs.mkdirSync(dir, { recursive: true });
+
+  // Precheck disk: a 500 MB download that dies at 99% on a full disk is painful
+  const knownBytes = files.reduce((sum, f) => sum + (typeof f.bytes === 'number' ? f.bytes : 0), 0);
+  const needed = knownBytes > 0 ? knownBytes : entry.sizeMB * 1048576;
+  const free = freeDiskBytes(dir);
+  if (free !== undefined && free < needed * 1.1) {
+    return {
+      promise: Promise.reject(
+        new Error(`Недостаточно места на диске: нужно ~${formatGB(needed)} ГБ, свободно ${formatGB(free)} ГБ`)
+      ),
+      cancel: () => {}
+    };
+  }
+
   let cancelled = false;
   let abortCurrent: (() => void) | null = null;
   const cancel = () => {
@@ -508,6 +669,20 @@ export function downloadModel(
           });
         }
       });
+      // Integrity: the catalog may carry the exact size and SHA-256 of the artifact
+      const size = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
+      if (typeof f.bytes === 'number' && size !== f.bytes) {
+        try { fs.unlinkSync(partFile); } catch {}
+        throw new Error(`Файл модели повреждён (размер ${size} вместо ${f.bytes}). Скачайте ещё раз.`);
+      }
+      if (f.sha256) {
+        const digest = await sha256File(partFile);
+        if (digest.toLowerCase() !== f.sha256.toLowerCase()) {
+          try { fs.unlinkSync(partFile); } catch {}
+          throw new Error('Файл модели повреждён (контрольная сумма не совпала). Скачайте ещё раз.');
+        }
+      }
+
       if (f.gz) {
         // Unpack in place: the engine expects the plain .tzf / .onnx names
         fs.writeFileSync(dest, gunzipSync(fs.readFileSync(partFile)));
