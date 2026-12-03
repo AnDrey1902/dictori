@@ -54,6 +54,47 @@ function freshVad(): VadState {
 }
 
 /**
+ * Front-end DSP before the engine: slow AGC + soft noise gate. The browser
+ * already asks for noiseSuppression/autoGainControl, but devices may ignore
+ * that (and the fallback constraints omit it), and quiet far-field mics hurt
+ * small local models most. Gain is bounded so room hiss is not amplified.
+ */
+class LevelProcessor {
+  private level = 0;
+  private gate = 1;
+  private noiseFloor = 0.004;
+
+  process(input: Float32Array): Float32Array {
+    let sum = 0;
+    for (let i = 0; i < input.length; i += 4) sum += input[i] * input[i];
+    const rms = Math.sqrt(sum / Math.max(1, Math.ceil(input.length / 4)));
+
+    if (rms < this.noiseFloor * 2) {
+      this.noiseFloor = this.noiseFloor * 0.995 + rms * 0.005;
+    }
+
+    // Soft gate: quiet frames fade to 0.25 instead of muting, so word tails stay
+    const gateTarget = rms < Math.max(0.006, this.noiseFloor * 1.5) ? 0.25 : 1;
+    this.gate += (gateTarget - this.gate) * 0.25;
+
+    // AGC toward a comfortable level for the decoders (target RMS ~0.09)
+    if (rms > this.noiseFloor * 2) {
+      this.level = this.level === 0 ? rms : this.level * 0.97 + rms * 0.03;
+    }
+    const gain = this.level > 0.001 ? Math.min(3, Math.max(0.7, 0.09 / this.level)) : 1;
+    const total = gain * this.gate;
+    if (Math.abs(total - 1) < 0.01) return input;
+
+    const out = new Float32Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      const v = input[i] * total;
+      out[i] = v > 1 ? 1 : v < -1 ? -1 : v;
+    }
+    return out;
+  }
+}
+
+/**
  * Microphone recorder producing 16kHz mono PCM WAV — the native format for
  * whisper.cpp and accepted by Groq/OpenAI APIs. Raw float samples are tapped
  * with a ScriptProcessorNode (auto resampled to the AudioContext rate) and
@@ -85,6 +126,7 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
   liveHandlerRef.current = options.onLiveChunk;
   const liveAccRef = useRef<Float32Array[]>([]);
   const liveAccLenRef = useRef<number>(0);
+  const levelProcessorRef = useRef<LevelProcessor>(new LevelProcessor());
 
   const updateVolume = useCallback(() => {
     if (!analyserRef.current || !isRecordingRef.current) {
@@ -162,12 +204,14 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
       chunkRef.current = [];
       liveAccRef.current = [];
       liveAccLenRef.current = 0;
+      levelProcessorRef.current = new LevelProcessor();
       vadRef.current = freshVad();
       autoStopFiredRef.current = false;
       processor.onaudioprocess = (e) => {
         if (!isRecordingRef.current) return;
         const data = e.inputBuffer.getChannelData(0);
-        const copy = new Float32Array(data);
+        // Normalize once: both the take and the live stream use the same audio
+        const copy = levelProcessorRef.current.process(new Float32Array(data));
         chunkRef.current.push(copy);
 
         // Live streaming tap: 16 kHz blocks go out while the user is still speaking

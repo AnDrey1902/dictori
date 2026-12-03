@@ -47,7 +47,9 @@ export class ExecutionManager {
 
     try {
       // 4. Execution: STT with timeout (generous budget for local engines)
-      const isLocal = settings.provider === 'local';
+      const isLocal = settings.provider === 'local' || settings.privateMode === true;
+      // Private mode: text must not be sent to a cloud LLM either
+      const privateMode = settings.privateMode === true;
       const sttResult = await this.observability.recordSpan(traceId, 'stt_transcribe', async () => {
         return await this.withTimeout(
           transcribeAudio(input.audioBuffer, input.mimeType),
@@ -156,6 +158,12 @@ export class ExecutionManager {
         traceId,
         isTranslate ? 'translate' : isRewrite ? 'ai_rewrite' : 'refinement',
         async () => {
+          if (privateMode) {
+            if (isTranslate || isRewrite) {
+              throw new Error('Приватный режим: перевод и переписывание требуют облачную модель. Отключите приватный режим.');
+            }
+            return cleanTextRules(verification.sanitizedText, enrichedContext.activeContext);
+          }
           if (isTranslate) {
             return await translateTextWithLLM(
               verification.sanitizedText,
@@ -214,7 +222,8 @@ export class ExecutionManager {
         latencyMs: totalLatency,
         injected,
         isRewrite,
-        isTranslate
+        isTranslate,
+        providerUsed: sttResult.providerUsed
       };
 
     } catch (err: any) {

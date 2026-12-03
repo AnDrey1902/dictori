@@ -66,6 +66,10 @@ export interface AppSettings {
   translatePrompt?: string;
   translateEnabled?: boolean;
 
+  /* ── Privacy ── */
+  /** hard "local only": no cloud STT and no cloud LLM, whatever provider is selected */
+  privateMode?: boolean;
+
   /* ── First-run experience ── */
   /** user already saw the first-run model picker wizard */
   onboardingDone?: boolean;

@@ -56,7 +56,10 @@ export async function transcribeAudio(audioBuffer: Buffer, mimeType = 'audio/wav
   const settings = storage.getSettings();
   const startTime = Date.now();
 
-  const provider = settings.provider || 'groq';
+  // Private mode is a hard switch: audio never leaves the machine, whatever
+  // provider is selected in settings, and there is no cloud fallback.
+  const privateMode = settings.privateMode === true;
+  const provider = privateMode ? 'local' : settings.provider || 'groq';
   const speechLang = settings.language || 'ru';
 
   // 1. Direct Local Provider
@@ -70,6 +73,9 @@ export async function transcribeAudio(audioBuffer: Buffer, mimeType = 'audio/wav
       };
     } catch (err: any) {
       console.error('[STT] Local Whisper error:', err);
+      if (privateMode) {
+        throw new Error(`Приватный режим: локальная модель недоступна (${err.message || 'ошибка выполнения'})`);
+      }
       throw new Error(`Локальный Whisper: ${err.message || 'ошибка выполнения'}`);
     }
   }

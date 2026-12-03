@@ -70,5 +70,7 @@ export interface HarnessPipelineOutput {
   isTranslate?: boolean;
   macroCreated?: { trigger: string; replacement: string };
   macroSaved?: { trigger: string; replacement: string };
+  /** which engine produced the text: 'local', 'groq', 'openai', 'local-fallback' */
+  providerUsed?: string;
   error?: string;
 }

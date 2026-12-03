@@ -18,6 +18,8 @@ export const FloatingHud: React.FC = () => {
   });
   const [latency, setLatency] = useState<number | null>(null);
   const [textSnippet, setTextSnippet] = useState<string>('');
+  /** Where the take was processed: 'local', 'groq', 'openai', 'local-fallback' */
+  const [providerUsed, setProviderUsed] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [recordDuration, setRecordDuration] = useState<number>(0);
   const [isHovered, setIsHovered] = useState<boolean>(false);
@@ -170,6 +172,7 @@ export const FloatingHud: React.FC = () => {
           soundEffects.playSuccess();
           setHudState('success');
           setTextSnippet(result.text);
+          setProviderUsed(String(result.providerUsed || ''));
           setLatency(result.latencyMs);
           const macro = result.macroSaved || result.macroCreated;
           if (macro) {
@@ -597,6 +600,22 @@ export const FloatingHud: React.FC = () => {
             ) : hudState === 'success' ? (
               <div className="flex items-center gap-1.5 px-2 text-white text-xs font-medium max-w-[200px] truncate">
                 <Check className="w-3.5 h-3.5 stroke-[3] text-emerald-400 shrink-0" />
+                {providerUsed && (
+                  <span
+                    className={`text-[8px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full shrink-0 border ${
+                      providerUsed.startsWith('local')
+                        ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
+                        : 'text-sky-300 bg-sky-500/15 border-sky-500/30'
+                    }`}
+                    title={providerUsed}
+                  >
+                    {providerUsed.startsWith('local')
+                      ? t.hudProcessedLocally
+                      : providerUsed === 'groq'
+                      ? 'Groq'
+                      : 'OpenAI'}
+                  </span>
+                )}
                 <span className="text-[11px] truncate text-white/90">
                   {savedMacroInfo ? savedMacroInfo.trigger : textSnippet ? `«${textSnippet}»` : t.hudPasted}
                 </span>

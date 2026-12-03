@@ -132,7 +132,11 @@ function runFile(modelPath: string, samples: Float32Array, language: string, bea
 
 parentPort!.on('message', (msg: any) => {
   try {
-    if (msg.type === 'open') {
+    if (msg.type === 'ping') {
+      // Watchdog: answered only while the thread is free, so a hung native call
+      // shows up as a missing pong on the parent side.
+      parentPort!.postMessage({ type: 'pong' });
+    } else if (msg.type === 'open') {
       loadModels(String(msg.modelPath));
       parentPort!.postMessage({ type: 'ready', backend: 'tinyasr' });
     } else if (msg.type === 'run') {

@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoStart: false,
   handsFreeCommands: true,
   aiCorrection: true,
+  privateMode: false,
   /* Speaky additions */
   localModelId: 'whisper-large-v3-turbo',
   llmProvider: 'groq',

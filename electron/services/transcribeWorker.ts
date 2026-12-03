@@ -91,6 +91,11 @@ let currentModelFile = '';
 let currentLanguage = '';
 
 parentPort!.on('message', (msg: any) => {
+  // Watchdog ping: silence here means the native call is stuck
+  if (msg.type === 'ping') {
+    parentPort!.postMessage({ type: 'pong' });
+    return;
+  }
   console.error('[worker] msg:', msg.type);
   try {
     if (msg.type === 'open') {

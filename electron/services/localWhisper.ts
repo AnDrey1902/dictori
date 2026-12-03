@@ -89,6 +89,52 @@ function createEngineClient(opts: {
   let seq = 0;
   const subscribers = new Set<(msg: any) => void>();
 
+  // Watchdog: a worker that stops answering pings while idle is dead (a crashed
+  // DLL call inside the thread) — terminate it so the next run starts a fresh one.
+  const PING_INTERVAL_MS = 5000;
+  const PING_GRACE_MS = 8000;
+  let heartbeat: NodeJS.Timeout | null = null;
+  let pingSentAt = 0;
+  let missedPings = 0;
+
+  function stopHeartbeat(): void {
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+    pingSentAt = 0;
+    missedPings = 0;
+  }
+
+  function startHeartbeat(w: Worker): void {
+    stopHeartbeat();
+    heartbeat = setInterval(() => {
+      if (worker !== w) {
+        stopHeartbeat();
+        return;
+      }
+      // A run owns the thread for its whole duration — pings only guard idle
+      if (pending) {
+        pingSentAt = 0;
+        missedPings = 0;
+        return;
+      }
+      if (pingSentAt === 0) {
+        pingSentAt = Date.now();
+        try { w.postMessage({ type: 'ping' }); } catch {}
+        return;
+      }
+      if (Date.now() - pingSentAt < PING_GRACE_MS) return;
+      pingSentAt = 0;
+      missedPings++;
+      if (missedPings >= 2) {
+        console.warn(`[Engine:${opts.name}] воркер не отвечает — перезапуск`);
+        stop();
+      }
+    }, PING_INTERVAL_MS);
+    (heartbeat as any).unref?.();
+  }
+
   function getWorker(): Promise<Worker> {
     if (worker) return Promise.resolve(worker);
     const dllDir = opts.dllDir();
@@ -123,6 +169,10 @@ function createEngineClient(opts: {
       w.on('message', (msg: any) => {
         if (msg.type === 'hello' || msg.type === 'ready') {
           if (!settled) { settled = true; resolve(w); }
+          startHeartbeat(w);
+        } else if (msg.type === 'pong') {
+          pingSentAt = 0;
+          missedPings = 0;
         } else if (msg.type === 'error') {
           fail(new Error(msg.message));
         } else if (msg.type === 'result' || msg.type === 'closed') {
@@ -158,6 +208,7 @@ function createEngineClient(opts: {
   }
 
   function stop(): void {
+    stopHeartbeat();
     if (!worker) return;
     const w = worker;
     worker = null;
