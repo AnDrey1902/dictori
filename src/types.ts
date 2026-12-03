@@ -224,6 +224,12 @@ export interface SpeakyAPI {
     mimeType?: string,
     mode?: DictationMode
   ) => Promise<any>;
+  /**
+   * Live preview of the audio captured so far. Local engine only: never
+   * injected, never stored in history, stale answers are discarded.
+   */
+  transcribePartial?: (audioData: ArrayBuffer, mimeType?: string) => Promise<{ text: string }>;
+
   /** Local engine availability: bundled whisper-cli binary + at least one downloaded model */
   checkLocalWhisper: () => Promise<{ available: boolean; error?: string }>;
 

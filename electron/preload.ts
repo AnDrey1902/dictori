@@ -74,6 +74,8 @@ const api = {
   // Audio & Transcription
   transcribeAudio: (audioData: ArrayBuffer, mimeType?: string, mode?: DictationMode) =>
     ipcRenderer.invoke('stt:transcribe', audioData, mimeType, mode || 'dictation'),
+  transcribePartial: (audioData: ArrayBuffer, mimeType?: string): Promise<{ text: string }> =>
+    ipcRenderer.invoke('stt:partial', audioData, mimeType || 'audio/wav'),
   checkLocalWhisper: (): Promise<{ available: boolean; error?: string }> =>
     ipcRenderer.invoke('stt:check-local'),
 

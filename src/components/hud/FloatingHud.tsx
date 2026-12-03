@@ -44,7 +44,12 @@ export const FloatingHud: React.FC = () => {
 
   const t = getTranslations(uiLanguage);
 
-  const { isRecording, audioVolume, startRecording, stopRecording } = useAudioRecorder();
+  // VAD auto-stop arrives from the recorder's audio callback, so it is routed
+  // through a ref to the latest stop handler.
+  const silenceStopRef = useRef<() => void>(() => {});
+  const { isRecording, audioVolume, startRecording, stopRecording, snapshotRecording } = useAudioRecorder({
+    onSilence: () => silenceStopRef.current()
+  });
   const timerRef = useRef<any>(null);
   const dismissTimerRef = useRef<any>(null);
   const animTimerRef = useRef<any>(null);
@@ -260,6 +265,43 @@ export const FloatingHud: React.FC = () => {
 
   handleToggleRecordingRef.current = handleToggleRecording;
   stopRecordingActionRef.current = stopRecordingAction;
+  silenceStopRef.current = stopRecordingAction;
+
+  // Live preview while recording: every ~1.4s decode the audio captured so far
+  // with the local engine and show it in the capsule. Preview only — the final
+  // pass after stop stays the single source of truth.
+  const [partialText, setPartialText] = useState('');
+  const partialInFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (!isRecording || !window.speakyAPI?.transcribePartial) {
+      setPartialText('');
+      return;
+    }
+
+    const timer = setInterval(async () => {
+      if (partialInFlightRef.current || !isRecordingRef.current) return;
+      const snapshot = snapshotRecording();
+      // 16kHz 16-bit mono is 32 kB/s: preview the first ~15s only, longer takes
+      // make repeated full decodes compete with the final pass.
+      if (!snapshot || snapshot.size < 1600 || snapshot.size > 15 * 32000) return;
+
+      partialInFlightRef.current = true;
+      try {
+        const buffer = await snapshot.arrayBuffer();
+        const res = await window.speakyAPI!.transcribePartial!(buffer, snapshot.type);
+        if (isRecordingRef.current && res?.text) setPartialText(res.text);
+      } catch {
+        // Preview is best-effort: a failed partial must never disturb dictation.
+      } finally {
+        partialInFlightRef.current = false;
+      }
+    }, 1400);
+
+    return () => {
+      clearInterval(timer);
+    };
+  }, [isRecording, snapshotRecording]);
 
   useEffect(() => {
     if (!window.speakyAPI) return;
@@ -482,6 +524,11 @@ export const FloatingHud: React.FC = () => {
               <div className="flex items-center gap-1.5 px-2 text-rose-300 text-xs font-medium max-w-[180px] truncate">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span className="text-[11px] truncate">{errorMessage || t.hudMicError}</span>
+              </div>
+            ) : partialText ? (
+              <div className="flex items-center gap-1.5 px-1 max-w-[190px] text-white/85">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
+                <span className="text-[11px] leading-tight truncate">{partialText}</span>
               </div>
             ) : (
               /* Equalizer waveform */

@@ -1,11 +1,49 @@
 import { useState, useRef, useCallback } from 'react';
 import { encodeWAV } from '../utils/audioUtils';
 
+export interface AudioRecorderOptions {
+  /** Called once when the VAD hears a long pause after speech (auto-stop). */
+  onSilence?: () => void;
+}
+
 export interface UseAudioRecorderReturn {
   isRecording: boolean;
   audioVolume: number;
   startRecording: () => Promise<void>;
   stopRecording: () => Promise<Blob | null>;
+  /** WAV of the audio captured so far, without stopping the recording. */
+  snapshotRecording: () => Blob | null;
+}
+
+/** RMS below this is never treated as speech, whatever the noise floor is. */
+const SPEECH_MIN_RMS = 0.008;
+/** Speech must clear the measured room noise by this factor. */
+const NOISE_MULTIPLIER = 2.5;
+/** Pause length that ends a dictation on its own. */
+const SILENCE_STOP_MS = 3000;
+/** Audio kept before the first voiced frame, so onsets are not clipped. */
+const PRE_ROLL_SEC = 0.25;
+/** Audio kept after the last voiced frame, so word tails are not clipped. */
+const TAIL_SEC = 0.35;
+
+interface VadState {
+  started: boolean;
+  startSample: number;
+  lastVoiceSample: number;
+  totalSamples: number;
+  noiseFloor: number;
+  lastVoiceAt: number;
+}
+
+function freshVad(): VadState {
+  return {
+    started: false,
+    startSample: 0,
+    lastVoiceSample: 0,
+    totalSamples: 0,
+    noiseFloor: 0.004,
+    lastVoiceAt: 0
+  };
 }
 
 /**
@@ -13,8 +51,11 @@ export interface UseAudioRecorderReturn {
  * whisper.cpp and accepted by Groq/OpenAI APIs. Raw float samples are tapped
  * with a ScriptProcessorNode (auto resampled to the AudioContext rate) and
  * downmixed to mono at 16kHz on stop.
+ *
+ * A lightweight energy VAD runs on the same samples: it trims silence around
+ * the utterance and ends the recording after a long pause.
  */
-export function useAudioRecorder(): UseAudioRecorderReturn {
+export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRecorderReturn {
   const [isRecording, setIsRecording] = useState(false);
   const [audioVolume, setAudioVolume] = useState(0);
 
@@ -26,6 +67,12 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
   const chunkRef = useRef<Float32Array[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const vadRef = useRef<VadState>(freshVad());
+  const autoStopFiredRef = useRef(false);
+
+  // Mirror of the callback reachable from the audio thread without re-binding it.
+  const silenceHandlerRef = useRef<(() => void) | undefined>(options.onSilence);
+  silenceHandlerRef.current = options.onSilence;
 
   const updateVolume = useCallback(() => {
     if (!analyserRef.current || !isRecordingRef.current) {
@@ -101,9 +148,41 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
       const processor = audioCtx.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
       chunkRef.current = [];
+      vadRef.current = freshVad();
+      autoStopFiredRef.current = false;
       processor.onaudioprocess = (e) => {
         if (!isRecordingRef.current) return;
-        chunkRef.current.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        const data = e.inputBuffer.getChannelData(0);
+        chunkRef.current.push(new Float32Array(data));
+
+        const vad = vadRef.current;
+        vad.totalSamples += data.length;
+
+        // Decimated RMS: sampling every 8th frame is plenty for endpointing
+        // and keeps the audio callback cheap.
+        let sum = 0;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 8) {
+          sum += data[i] * data[i];
+          count++;
+        }
+        const rms = Math.sqrt(sum / Math.max(1, count));
+        const threshold = Math.max(SPEECH_MIN_RMS, vad.noiseFloor * NOISE_MULTIPLIER);
+
+        if (rms > threshold) {
+          if (!vad.started) {
+            vad.started = true;
+            vad.startSample = vad.totalSamples;
+          }
+          vad.lastVoiceSample = vad.totalSamples;
+          vad.lastVoiceAt = Date.now();
+        } else if (!vad.started) {
+          // Track the room before the first word, so quiet mics still open the gate
+          vad.noiseFloor = vad.noiseFloor * 0.98 + rms * 0.02;
+        } else if (!autoStopFiredRef.current && vad.lastVoiceAt && Date.now() - vad.lastVoiceAt > SILENCE_STOP_MS) {
+          autoStopFiredRef.current = true;
+          silenceHandlerRef.current?.();
+        }
       };
 
       source.connect(highpass);
@@ -170,16 +249,22 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
           return;
         }
 
-        // Concatenate + downmix/quality-safe resample to 16kHz mono
-        const merged = new Float32Array(totalLen);
-        let offset = 0;
-        for (const c of finalChunks) {
-          merged.set(c, offset);
-          offset += c.length;
+        const merged = concatChunks(finalChunks);
+
+        // Nothing crossed the speech gate: the take is silence, and sending it
+        // to a Whisper-family model only invites hallucinated text.
+        const voiced = voicedRange(vadRef.current, merged.length, audioCtx.sampleRate);
+        if (!voiced) {
+          resolve(null);
+          return;
         }
 
         try {
-          const samples16k = resampleLinear(merged, audioCtx.sampleRate, 16000);
+          const samples16k = resampleLinear(
+            merged.subarray(voiced.start, voiced.end),
+            audioCtx.sampleRate,
+            16000
+          );
           resolve(encodeWAV(samples16k, 16000));
         } catch (err) {
           console.error('[Audio] Failed to encode WAV:', err);
@@ -189,12 +274,57 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     });
   }, []);
 
+  const snapshotRecording = useCallback((): Blob | null => {
+    const audioCtx = audioContextRef.current;
+    if (!audioCtx || !isRecordingRef.current || chunkRef.current.length === 0) return null;
+
+    try {
+      const merged = concatChunks(chunkRef.current);
+      if (merged.length === 0) return null;
+      const voiced = voicedRange(vadRef.current, merged.length, audioCtx.sampleRate);
+      if (!voiced) return null;
+      const samples16k = resampleLinear(
+        merged.subarray(voiced.start, voiced.end),
+        audioCtx.sampleRate,
+        16000
+      );
+      return encodeWAV(samples16k, 16000);
+    } catch {
+      return null;
+    }
+  }, []);
+
   return {
     isRecording,
     audioVolume,
     startRecording,
-    stopRecording
+    stopRecording,
+    snapshotRecording
   };
+}
+
+function concatChunks(chunks: Float32Array[]): Float32Array {
+  const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+  return merged;
+}
+
+/** Sample window of the utterance (with pre-roll/tail), or null when no speech was heard. */
+function voicedRange(
+  vad: VadState,
+  totalLen: number,
+  sampleRate: number
+): { start: number; end: number } | null {
+  if (!vad.started) return null;
+  const start = Math.max(0, vad.startSample - Math.round(sampleRate * PRE_ROLL_SEC));
+  const end = Math.min(totalLen, vad.lastVoiceSample + Math.round(sampleRate * TAIL_SEC));
+  if (end - start < sampleRate * 0.1) return null;
+  return { start, end };
 }
 
 /** Simple linear-interpolation resampler, fine for speech (16kHz target). */

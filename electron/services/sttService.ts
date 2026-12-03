@@ -184,6 +184,27 @@ export async function transcribeAudio(audioBuffer: Buffer, mimeType = 'audio/wav
   }
 }
 
+/**
+ * Live HUD preview: transcribe what has been captured so far with the local
+ * engine only. No history, no injection, no post-processing — and no cloud
+ * cost. Returns '' when no local model is installed or the engine is too slow.
+ */
+export async function transcribePartial(audioBuffer: Buffer, mimeType = 'audio/wav'): Promise<string> {
+  const settings = storage.getSettings();
+  const modelId = settings.localModelId;
+  if (!modelId) return '';
+
+  try {
+    const local = await Promise.race([
+      transcribeAudioLocal(audioBuffer, mimeType, settings.language || 'ru', modelId),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000))
+    ]);
+    return local?.text?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
 async function attemptLocalFallback(
   audioBuffer: Buffer,
   mimeType: string,

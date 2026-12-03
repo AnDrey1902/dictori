@@ -18,7 +18,7 @@ import fs from 'fs';
 import { storage } from './services/storage';
 import { detectActiveContext } from './services/contextDetector';
 import { injectTextUnicode, simulateCopy, rememberForegroundWindow, releaseHeldModifiers } from './services/win32';
-import { transcribeAudio } from './services/sttService';
+import { transcribeAudio, transcribePartial } from './services/sttService';
 import { checkLocalWhisperAvailable } from './services/localWhisper';
 import { cleanTextRules, refineTextWithLLM, translateTextWithLLM } from './services/llmProcessor';
 import {
@@ -957,6 +957,19 @@ function setupIpcHandlers() {
     }
 
     return result;
+  });
+
+  // Live preview for the HUD: local-only decode of the audio captured so far.
+  // A newer request makes an older in-flight answer stale, so it is dropped.
+  let partialPreviewSeq = 0;
+  ipcMain.handle('stt:partial', async (_event, audioArrayBuffer: ArrayBuffer, mimeType = 'audio/wav') => {
+    const seq = ++partialPreviewSeq;
+    try {
+      const text = await transcribePartial(Buffer.from(audioArrayBuffer), mimeType);
+      return { text: seq === partialPreviewSeq ? text : '' };
+    } catch {
+      return { text: '' };
+    }
   });
 
   ipcMain.handle('stt:check-local', () => checkLocalWhisperAvailable());
