@@ -61,8 +61,15 @@ export function learnDictionaryFromCorrection(rawText: string, finalText: string
   if (from.toLowerCase() === to.toLowerCase()) return null;
   if (!learnable(from) || !learnable(to)) return null;
 
+  // Already covered by the user's dictionary: that fix is applied by rules on
+  // every dictation, so a snippet would only duplicate it.
+  const dictionary = storage.getDictionary();
+  if (dictionary.some((w) => [from.toLowerCase(), to.toLowerCase()].includes(w.word.trim().toLowerCase()))) return null;
+
   const candidates = storage.getLearning();
   const existing = candidates.find((c) => c.from === from && c.to === to);
+  // Taught earlier and the snippet is gone now — the user deleted it, do not resurrect.
+  if (existing?.learned) return null;
   const hits = (existing?.hits ?? 0) + 1;
   if (hits < REQUIRED_HITS) {
     rememberCandidate({ from, to, hits });
@@ -73,7 +80,11 @@ export function learnDictionaryFromCorrection(rawText: string, finalText: string
   const trigger = from.toLowerCase();
   const knownTrigger = snippets.some((s) => s.trigger.trim().toLowerCase() === trigger);
   const learnedCount = snippets.filter((s) => s.learned).length;
-  if (knownTrigger || learnedCount >= MAX_LEARNED) {
+  if (knownTrigger) {
+    rememberCandidate({ from, to, hits, learned: true });
+    return null;
+  }
+  if (learnedCount >= MAX_LEARNED) {
     storage.saveLearning(candidates.filter((c) => c !== existing));
     return null;
   }
@@ -83,7 +94,7 @@ export function learnDictionaryFromCorrection(rawText: string, finalText: string
     ...snippets,
     { id: `learned-${Date.now()}`, trigger, replacement: to, description, learned: true }
   ]);
-  storage.saveLearning(candidates.filter((c) => c !== existing));
+  rememberCandidate({ from, to, hits, learned: true });
   console.log(`[Learning] «${from}» -> «${to}» добавлено в сниппеты`);
   return trigger;
 }

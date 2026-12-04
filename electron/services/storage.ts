@@ -46,6 +46,8 @@ export interface LearningCandidate {
   from: string;
   to: string;
   hits: number;
+  /** Already promoted (or already covered by a snippet), so it is never taught again. */
+  learned?: boolean;
 }
 
 interface AppData {
