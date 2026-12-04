@@ -1009,8 +1009,7 @@ function setupIpcHandlers() {
     // Live streaming already typed words into the document: the final pass owns the
     // whole text, so the harness must not inject on its own. Whether those words can
     // be taken back is decided below: a lost target must not duplicate them.
-    const typedStream = liveTyped;
-    const streamed = typedStream.length > 0;
+    const streamedText = liveTyped; // snapshot: the stream is cleared in finally
 
     try {
       const result = await harness.execute({
@@ -1019,14 +1018,14 @@ function setupIpcHandlers() {
         requestedContext: context,
         selectedText,
         mode,
-        skipInjection: streamed
+        skipInjection: streamedText.length > 0
       });
 
       if (result.macroCreated && settingsWindow && !settingsWindow.isDestroyed()) {
         settingsWindow.webContents.send('storage:snippets-changed', storage.getSnippets());
       }
 
-      if (streamed) {
+      if (streamedText.length > 0) {
         // Backspace the raw streamed words, then type the polished text in place
         const replaced = clearLiveTyped();
         const macro = result.macroCreated || result.macroSaved;
@@ -1034,14 +1033,9 @@ function setupIpcHandlers() {
           ? await injectTextUnicode(result.text)
           : false;
         if (result.injected) noteInjection(result.text, liveTargetHwnd);
-        if (typedStream !== result.text) {
-          // The live words never equal the final pass: keep the difference visible
-          console.log(
-            `[LiveType] stream ${typedStream.length} chars vs final ${result.text.length}: ` +
-            (replaced ? 'replaced in place' : 'target lost, final text not typed')
-          );
-        }
-        if (!replaced) {
+        if (replaced) {
+          console.log(`[LiveType] stream ${streamedText.length} chars vs final ${result.text.length}: replaced in place`);
+        } else {
           console.warn('[LiveType] final text not inserted: live target window lost focus (no duplicate typed)');
         }
       } else if (result.injected) {
