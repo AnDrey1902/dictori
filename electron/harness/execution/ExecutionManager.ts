@@ -8,6 +8,7 @@ import { HarnessPipelineInput, HarnessPipelineOutput } from '../types';
 import { transcribeAudio } from '../../services/sttService';
 import { cleanTextRules, refineTextWithLLM, rewriteTextWithLLM, translateTextWithLLM } from '../../services/llmProcessor';
 import { parseVoiceMacroCommand } from '../../services/macroParser';
+import { learnDictionaryFromCorrection } from '../../services/dictionaryLearning';
 import { storage } from '../../services/storage';
 import { TextSnippet } from '../../../src/types';
 
@@ -181,6 +182,15 @@ export class ExecutionManager {
       // 7. Governance: PII Sanitization
       const govFilter = this.governance.filterPII(processedText);
       processedText = govFilter.redactedText;
+
+      // 7b. Learning: same-shaped word fixes become snippets after a few repeats.
+      if (!isTranslate && !isRewrite && !privateMode) {
+        try {
+          learnDictionaryFromCorrection(sttResult.text, processedText);
+        } catch (err) {
+          console.warn('[Learning] skipped:', err);
+        }
+      }
 
       // 8. Lifecycle: Injecting via Tooling layer
       let injected = false;

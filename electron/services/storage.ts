@@ -42,12 +42,19 @@ function decryptSecret(val: string): string {
   return val;
 }
 
+export interface LearningCandidate {
+  from: string;
+  to: string;
+  hits: number;
+}
+
 interface AppData {
   settings: AppSettings;
   dictionary: CustomWord[];
   snippets: TextSnippet[];
   history: DictationHistoryItem[];
   prompts: PromptTemplate[];
+  learning: LearningCandidate[];
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -174,7 +181,8 @@ class StorageService {
           dictionary: parsed.dictionary || DEFAULT_DICTIONARY,
           snippets: parsed.snippets || DEFAULT_SNIPPETS,
           history: parsed.history || [],
-          prompts: parsed.prompts || DEFAULT_PROMPTS
+          prompts: parsed.prompts || DEFAULT_PROMPTS,
+          learning: parsed.learning || []
         };
       }
     } catch (err) {
@@ -186,7 +194,8 @@ class StorageService {
       dictionary: DEFAULT_DICTIONARY,
       snippets: DEFAULT_SNIPPETS,
       history: [],
-      prompts: DEFAULT_PROMPTS
+      prompts: DEFAULT_PROMPTS,
+      learning: []
     };
   }
 
@@ -270,7 +279,6 @@ class StorageService {
     this.ensureLoaded();
     return this.data!.dictionary;
   }
-
   saveDictionary(dictionary: CustomWord[]): void {
     this.ensureLoaded();
     this.data!.dictionary = dictionary;
@@ -285,6 +293,17 @@ class StorageService {
   saveSnippets(snippets: TextSnippet[]): void {
     this.ensureLoaded();
     this.data!.snippets = snippets;
+    this.save();
+  }
+
+  getLearning(): LearningCandidate[] {
+    this.ensureLoaded();
+    return this.data!.learning;
+  }
+
+  saveLearning(learning: LearningCandidate[]): void {
+    this.ensureLoaded();
+    this.data!.learning = learning;
     this.save();
   }
 

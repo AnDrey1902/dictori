@@ -186,6 +186,8 @@ export interface TextSnippet {
   trigger: string;
   replacement: string;
   description?: string;
+  /** Added by dictionary learning rather than typed by the user. */
+  learned?: boolean;
 }
 
 export type HudState = 'idle' | 'recording' | 'processing' | 'success' | 'error';
