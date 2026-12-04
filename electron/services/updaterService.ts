@@ -5,6 +5,7 @@ import path from 'path';
 import http from 'http';
 import https from 'https';
 import { spawn } from 'child_process';
+import crypto from 'crypto';
 import { getJson } from './httpClient';
 
 /** Single source of truth for the app version (package.json) */
@@ -36,6 +37,7 @@ let updateState: UpdateInfoState = {
 let downloadedInstallerPath: string | null = null;
 let directDownloadUrl: string | null = null;
 let directDownloadFileName: string | null = null;
+let latestSha512: string | null = null;
 let startupCheckTimer: NodeJS.Timeout | null = null;
 let periodicCheckTimer: NodeJS.Timeout | null = null;
 
@@ -61,6 +63,8 @@ async function fetchLatestGitHubRelease(): Promise<{
   downloadUrl: string;
   fileName: string;
   fileSize: number;
+  /** base64 sha512 from latest.yml — electron-builder publishes it for every asset */
+  sha512: string | null;
 } | null> {
   const res = await getJson('https://api.github.com/repos/AnDrey1902/dictori/releases/latest', {
     'User-Agent': 'dictori-desktop',
@@ -113,8 +117,53 @@ async function fetchLatestGitHubRelease(): Promise<{
     releaseNotes,
     downloadUrl: winAsset.browser_download_url,
     fileName: winAsset.name,
-    fileSize: winAsset.size || 0
+    fileSize: winAsset.size || 0,
+    sha512: await fetchAssetSha512(assets, winAsset.name)
   };
+}
+
+/**
+ * Integrity for the direct-download path: electron-updater verifies sha512
+ * itself, the plain installer download must do the same. latest.yml is the
+ * only signed-by-release manifest we have while the exe is unsigned, so it is
+ * the source of truth for the expected hash.
+ */
+async function fetchAssetSha512(assets: any[], fileName: string): Promise<string | null> {
+  const ymlAsset = assets.find((a: any) => typeof a.name === 'string' && a.name === 'latest.yml');
+  if (!ymlAsset || !ymlAsset.browser_download_url) return null;
+  try {
+    const res = await getJson(ymlAsset.browser_download_url, { 'User-Agent': 'dictori-desktop' });
+    if (!res.ok) return null;
+    const text = await res.text();
+    // Minimal latest.yml reader: only the files[].sha512 block matters here
+    let currentFile = '';
+    for (const line of text.split(/\r?\n/)) {
+      const fileMatch = line.match(/^\s*-?\s*url:\s*(.+?)\s*$/);
+      if (fileMatch) {
+        currentFile = fileMatch[1].replace(/^['"]|['"]$/g, '');
+        continue;
+      }
+      const hashMatch = line.match(/^\s*sha512:\s*(.+?)\s*$/);
+      if (hashMatch && currentFile === fileName) {
+        return hashMatch[1].replace(/^['"]|['"]$/g, '').trim();
+      }
+    }
+    return null;
+  } catch (err: any) {
+    console.warn('[AutoUpdater] latest.yml unavailable, installer hash unchecked:', err?.message);
+    return null;
+  }
+}
+
+/** base64 sha512 of a file, matching the format electron-builder writes to latest.yml */
+function fileSha512(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha512');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('base64')));
+  });
 }
 
 /** Resume-aware installer download: Range-based resume from .part, retry with backoff (same policy as model downloads) */
@@ -326,6 +375,7 @@ export function initAutoUpdater(
 
       directDownloadUrl = relInfo.downloadUrl;
       directDownloadFileName = relInfo.fileName;
+      latestSha512 = relInfo.sha512;
 
       if (hasUpdate) {
         updateState = {
@@ -416,6 +466,7 @@ export function initAutoUpdater(
         }
         directDownloadUrl = rel.downloadUrl;
         directDownloadFileName = rel.fileName;
+        latestSha512 = rel.sha512;
       }
 
       const savedPath = await streamDownload(
@@ -430,6 +481,19 @@ export function initAutoUpdater(
           broadcastState();
         }
       );
+
+      // Refuse to run an installer that does not match the published hash
+      const expected = latestSha512;
+      if (expected) {
+        const actual = await fileSha512(savedPath);
+        if (actual !== expected) {
+          try { fs.unlinkSync(savedPath); } catch {}
+          throw new Error('Скачанный установщик повреждён или подменён (sha512 не совпал)');
+        }
+        console.log('[AutoUpdater] installer sha512 verified');
+      } else {
+        console.warn('[AutoUpdater] no sha512 in latest.yml, installer not verified');
+      }
 
       downloadedInstallerPath = savedPath;
       updateState = {
