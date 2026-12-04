@@ -180,14 +180,16 @@ export class ExecutionManager {
       );
 
       // 7. Governance: PII Sanitization
+      const prePiiText = processedText;
       const govFilter = this.governance.filterPII(processedText);
       processedText = govFilter.redactedText;
 
       // 7b. Learning: only rules-only dictations. LLM edits (cases, synonyms) are
       // not engine errors — learning them turns «москва» into a global «москве».
+      // Compare against the pre-PII text: a mask like [API-KEY-REDACTED] is not a correction.
       if (!isTranslate && !isRewrite && !privateMode && !isLlmRefineEnabled()) {
         try {
-          learnDictionaryFromCorrection(sttResult.text, processedText);
+          learnDictionaryFromCorrection(sttResult.text, prePiiText);
         } catch (err) {
           console.warn('[Learning] skipped:', err);
         }
