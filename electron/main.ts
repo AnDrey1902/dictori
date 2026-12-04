@@ -22,6 +22,7 @@ import {
   injectTextFast,
   injectBackspaces,
   foregroundHwnd,
+  focusedControlHwnd,
   simulateCopy,
   rememberForegroundWindow,
   releaseHeldModifiers
@@ -538,6 +539,30 @@ function restoreClipboardAfter(writeBack: () => void): void {
   }, 2500);
 }
 
+/* ── Undo the last dictation ─────────────────────────────────────── */
+// SendInput typing is not a single undo step, so remember what we typed and
+// where; the undo hotkey backspaces exactly that.
+let lastInjection: { text: string; hwnd: number | null; at: number } | null = null;
+const UNDO_WINDOW_MS = 3 * 60_000;
+
+function noteInjection(text: string, hwnd: number | null): void {
+  if (!text) return;
+  lastInjection = { text, hwnd, at: Date.now() };
+}
+
+function undoLastDictation(): boolean {
+  const last = lastInjection;
+  if (!last || process.platform !== 'win32') return false;
+  if (Date.now() - last.at > UNDO_WINDOW_MS) return false;
+  const fg = foregroundHwnd();
+  // Never backspace into another application than the one that got the text
+  if (last.hwnd !== null && fg !== last.hwnd) return false;
+  if (!injectBackspaces(last.text.length)) return false;
+  lastInjection = null;
+  console.log(`[Undo] removed ${last.text.length} chars in hwnd=${last.hwnd}`);
+  return true;
+}
+
 function registerHotkeys() {
   globalShortcut.unregisterAll();
 
@@ -616,6 +641,21 @@ function registerHotkeys() {
     console.log('[Hotkeys] Primary hotkey active.');
   } else {
     console.warn('[Hotkeys] Could not register primary shortcut.');
+  }
+
+  try {
+    if (globalShortcut.register('CommandOrControl+Alt+Z', () => {
+      if (!undoLastDictation()) return;
+      try {
+        new Notification({ title: 'Dictori', body: 'Последняя диктовка убрана', silent: true }).show();
+      } catch {}
+    })) {
+      console.log('[Hotkeys] Undo dictation registered: Control+Alt+Z');
+    } else {
+      console.warn('[Hotkeys] Undo shortcut is busy, last dictation cannot be undone by hotkey');
+    }
+  } catch (err) {
+    console.warn('[Hotkeys] Undo shortcut registration failed:', err);
   }
 }
 
@@ -966,8 +1006,11 @@ function setupIpcHandlers() {
     const context = lastActiveContext || detectActiveContext();
     const selectedText = currentSelectionText;
     currentSelectionText = ''; // Consume once
-    // Live streaming already typed words into the document: the final pass replaces them
-    const streamed = liveTyped.length > 0 && liveWindowMatches();
+    // Live streaming already typed words into the document: the final pass owns the
+    // whole text, so the harness must not inject on its own. Whether those words can
+    // be taken back is decided below: a lost target must not duplicate them.
+    const typedStream = liveTyped;
+    const streamed = typedStream.length > 0;
 
     try {
       const result = await harness.execute({
@@ -990,6 +1033,19 @@ function setupIpcHandlers() {
         result.injected = replaced && !macro && result.text
           ? await injectTextUnicode(result.text)
           : false;
+        if (result.injected) noteInjection(result.text, liveTargetHwnd);
+        if (typedStream !== result.text) {
+          // The live words never equal the final pass: keep the difference visible
+          console.log(
+            `[LiveType] stream ${typedStream.length} chars vs final ${result.text.length}: ` +
+            (replaced ? 'replaced in place' : 'target lost, final text not typed')
+          );
+        }
+        if (!replaced) {
+          console.warn('[LiveType] final text not inserted: live target window lost focus (no duplicate typed)');
+        }
+      } else if (result.injected) {
+        noteInjection(result.text, foregroundHwnd());
       }
 
       return result;
@@ -998,6 +1054,7 @@ function setupIpcHandlers() {
       liveTyped = '';
       liveTypeBroken = false;
       liveTargetHwnd = null;
+      liveTargetFocus = null;
     }
   });
 
@@ -1019,11 +1076,21 @@ function setupIpcHandlers() {
   // Committed words are typed where the caret is, not parked in the HUD badge.
   let liveTyped = '';                        // what this take already typed
   let liveTargetHwnd: number | null = null;  // the window the take types into
-  let liveTypeBroken = false;                // stream rewritten or window lost: stop typing
+  let liveTargetFocus: number | null = null; // the caret host inside that window
+  let liveTypeBroken = false;                // stream rewritten or target lost: stop typing
   let liveAccept = false;                    // the take is still recording
+  const LIVE_MAX_CHARS = 600;                // cap the stream, the final pass types the rest
 
-  const liveWindowMatches = () =>
-    process.platform === 'win32' && liveTargetHwnd !== null && foregroundHwnd() === liveTargetHwnd;
+  const liveWindowMatches = () => {
+    if (process.platform !== 'win32' || liveTargetHwnd === null) return false;
+    if (foregroundHwnd() !== liveTargetHwnd) return false;
+    // Same window, another input: the caret moved, so streamed words must not land here
+    if (liveTargetFocus !== null) {
+      const focus = focusedControlHwnd();
+      if (focus !== null && focus !== liveTargetFocus) return false;
+    }
+    return true;
+  };
 
   const clearLiveTyped = (): boolean => {
     if (liveTyped.length === 0) return true;
@@ -1035,6 +1102,10 @@ function setupIpcHandlers() {
   // true when the streamed words now live in the app, so the HUD can stay quiet
   const typeLiveCommitted = (committed: string): boolean => {
     if (!liveAccept || liveTypeBroken || process.platform !== 'win32' || liveTargetHwnd === null) return false;
+    if (liveTyped.length >= LIVE_MAX_CHARS) {
+      liveTypeBroken = true;
+      return false;
+    }
     if (!liveWindowMatches()) {
       liveTypeBroken = true;
       return false;
@@ -1058,14 +1129,19 @@ function setupIpcHandlers() {
     liveTypeBroken = false;
     liveAccept = true;
     liveTargetHwnd = null;
+    liveTargetFocus = null;
     const settings = storage.getSettings();
     if ((settings.provider || 'groq') !== 'local') return { ok: false };
     const modelId = settings.localModelId;
     if (!modelId || !isLiveStreamingSupported(modelId)) return { ok: false };
     liveTargetHwnd = foregroundHwnd();
+    liveTargetFocus = focusedControlHwnd();
     try {
       const ok = await startLiveStream(modelId, settings.language || 'ru');
-      if (!ok) liveTargetHwnd = null;
+      if (!ok) {
+        liveTargetHwnd = null;
+        liveTargetFocus = null;
+      }
       return { ok };
     } catch {
       liveTargetHwnd = null;
@@ -1097,6 +1173,7 @@ function setupIpcHandlers() {
     liveTyped = '';
     liveTypeBroken = false;
     liveTargetHwnd = null;
+    liveTargetFocus = null;
     return { ok: true, discarded };
   });
 

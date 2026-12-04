@@ -20,6 +20,7 @@ let OpenProcess: any = null;
 let CloseHandle: any = null;
 let QueryFullProcessImageNameW: any = null;
 let SendInput: any = null;
+let GetGUIThreadInfo: any = null;
 let GetAsyncKeyState: any = null;
 let SetForegroundWindow: any = null;
 let keybd_event: any = null;
@@ -86,7 +87,27 @@ if (process.platform === 'win32') {
       padding: 'uint64_t',
     });
 
+    const RECT_CARET = koffi.struct('RECT_CARET', {
+      left: 'int32_t',
+      top: 'int32_t',
+      right: 'int32_t',
+      bottom: 'int32_t',
+    });
+
+    koffi.struct('GUITHREADINFO', {
+      cbSize: 'uint32_t',
+      flags: 'uint32_t',
+      hwndActive: 'intptr_t',
+      hwndFocus: 'intptr_t',
+      hwndCapture: 'intptr_t',
+      hwndMenuOwner: 'intptr_t',
+      hwndMoveSize: 'intptr_t',
+      hwndCaret: 'intptr_t',
+      rcCaret: RECT_CARET,
+    });
+
     SendInput = user32.func('uint32_t SendInput(uint32_t cInputs, INPUT *pInputs, int cbSize)');
+    GetGUIThreadInfo = user32.func('bool GetGUIThreadInfo(uint32_t idThread, _Inout_ GUITHREADINFO *pgui)');
     GetAsyncKeyState = user32.func('short GetAsyncKeyState(int vKey)');
     keybd_event = user32.func('void keybd_event(uint8_t bVk, uint8_t bScan, uint32_t dwFlags, uintptr_t dwExtraInfo)');
     console.log('[Platform] Native Win32 FFI successfully initialized via koffi');
@@ -494,6 +515,29 @@ export function foregroundHwnd(): number | null {
     GetWindowThreadProcessId(hwnd, pidHolder);
     if (!pidHolder[0] || pidHolder[0] === process.pid) return null;
     return Number(hwnd) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Focused control (the caret host) inside the foreground window, or null when
+ * it cannot be read. The live stream compares it between chunks so typing stops
+ * after the user clicks another input in the same application.
+ */
+export function focusedControlHwnd(): number | null {
+  if (process.platform !== 'win32' || !GetGUIThreadInfo || !GetForegroundWindow || !GetWindowThreadProcessId || !koffi) {
+    return null;
+  }
+  try {
+    const hwnd = GetForegroundWindow();
+    if (!hwnd) return null;
+    const pidHolder = [0];
+    const threadId = GetWindowThreadProcessId(hwnd, pidHolder);
+    if (!threadId) return null;
+    const info: any = { cbSize: koffi.sizeof('GUITHREADINFO') };
+    if (!GetGUIThreadInfo(threadId, info)) return null;
+    return Number(info.hwndFocus) || null;
   } catch {
     return null;
   }
