@@ -157,6 +157,7 @@ export const FloatingHud: React.FC = () => {
       const audioBlob = await stopRecording();
 
       if (!audioBlob || audioBlob.size < 800) {
+        window.speakyAPI?.liveDiscard?.();
         setHudState('idle');
         scheduleDismiss(600);
         window.speakyAPI?.notifyRecordingStopped?.();
@@ -215,6 +216,7 @@ export const FloatingHud: React.FC = () => {
     if (isRecordingRef.current) {
       isRecordingRef.current = false;
       endLiveRef.current();
+      window.speakyAPI?.liveDiscard?.(); // take the streamed words back out
       stopRecording(); // stop and discard audio
     }
     soundEffects.playStop();
@@ -302,8 +304,14 @@ export const FloatingHud: React.FC = () => {
         const pcm = liveChunksRef.current.shift()!;
         const res = await window.speakyAPI?.livePush?.(pcm);
         if (liveOff()) break;
-        const text = [res?.committed, res?.partial].filter(Boolean).join(' ');
-        if (text && isRecordingRef.current) setPartialText(text);
+        if (!isRecordingRef.current) continue;
+        if (res?.typed) {
+          // Words are already at the caret; the badge stays empty
+          setPartialText('');
+        } else {
+          const text = [res?.committed, res?.partial].filter(Boolean).join(' ');
+          if (text) setPartialText(text);
+        }
       }
     } catch {
       // Preview is best-effort: a failed push must never disturb dictation.

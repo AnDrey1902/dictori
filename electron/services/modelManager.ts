@@ -670,17 +670,18 @@ export function downloadModel(
         }
       });
       // Integrity: the catalog may carry the exact size and SHA-256 of the artifact
+      let problem = '';
       const size = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
       if (typeof f.bytes === 'number' && size !== f.bytes) {
-        try { fs.unlinkSync(partFile); } catch {}
-        throw new Error(`Файл модели повреждён (размер ${size} вместо ${f.bytes}). Скачайте ещё раз.`);
-      }
-      if (f.sha256) {
+        problem = `размер ${size} вместо ${f.bytes}`;
+      } else if (f.sha256) {
         const digest = await sha256File(partFile);
-        if (digest.toLowerCase() !== f.sha256.toLowerCase()) {
-          try { fs.unlinkSync(partFile); } catch {}
-          throw new Error('Файл модели повреждён (контрольная сумма не совпала). Скачайте ещё раз.');
-        }
+        if (digest.toLowerCase() !== f.sha256.toLowerCase()) problem = 'контрольная сумма не совпала';
+      }
+      // A broken artifact is worse than none: never move it into place
+      if (problem) {
+        try { fs.unlinkSync(partFile); } catch {}
+        throw new Error(`Файл модели повреждён (${problem}). Скачайте ещё раз.`);
       }
 
       if (f.gz) {

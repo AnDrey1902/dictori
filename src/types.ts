@@ -247,8 +247,9 @@ export interface SpeakyAPI {
    * text comes back as audio is pushed. Preview only — never injected.
    */
   liveStart?: () => Promise<{ ok: boolean }>;
-  livePush?: (pcm: ArrayBuffer) => Promise<{ committed: string; partial: string }>;
+  livePush?: (pcm: ArrayBuffer) => Promise<{ committed: string; partial: string; typed?: boolean }>;
   liveStop?: () => Promise<{ ok: boolean }>;
+  liveDiscard?: () => Promise<{ ok: boolean; discarded: number }>;
 
   /** Local engine availability: bundled whisper-cli binary + at least one downloaded model */
   checkLocalWhisper: () => Promise<{ available: boolean; error?: string }>;

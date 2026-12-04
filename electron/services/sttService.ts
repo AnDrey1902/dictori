@@ -74,10 +74,10 @@ export async function transcribeAudio(audioBuffer: Buffer, mimeType = 'audio/wav
       };
     } catch (err: any) {
       console.error('[STT] Local Whisper error:', err);
-      if (privateMode) {
-        throw new Error(`Приватный режим: локальная модель недоступна (${err.message || 'ошибка выполнения'})`);
-      }
-      throw new Error(`Локальный Whisper: ${err.message || 'ошибка выполнения'}`);
+      const reason = err.message || 'ошибка выполнения';
+      throw new Error(
+        privateMode ? `Приватный режим: локальная модель недоступна (${reason})` : `Локальный Whisper: ${reason}`
+      );
     }
   }
 

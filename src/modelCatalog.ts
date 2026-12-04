@@ -79,7 +79,3 @@ MODEL_CATALOG.push({
   description: 'Английский, русский и украинский в одной крошечной модели (63M, ~46 МБ в RAM). WER: ru 5.5 / uk 6.1 / en 7.6 (FLEURS). Своя пунктуация и таймстемпы, работает на CPU.',
   requires: 'tinyasr'
 });
-
-export function getCatalogEntry(modelId: string): ModelCatalogEntry | undefined {
-  return MODEL_CATALOG.find((m) => m.id === modelId);
-}

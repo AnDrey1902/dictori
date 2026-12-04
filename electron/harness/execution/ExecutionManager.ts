@@ -47,9 +47,9 @@ export class ExecutionManager {
 
     try {
       // 4. Execution: STT with timeout (generous budget for local engines)
-      const isLocal = settings.provider === 'local' || settings.privateMode === true;
       // Private mode: text must not be sent to a cloud LLM either
       const privateMode = settings.privateMode === true;
+      const isLocal = privateMode || settings.provider === 'local';
       const sttResult = await this.observability.recordSpan(traceId, 'stt_transcribe', async () => {
         return await this.withTimeout(
           transcribeAudio(input.audioBuffer, input.mimeType),
@@ -184,7 +184,7 @@ export class ExecutionManager {
 
       // 8. Lifecycle: Injecting via Tooling layer
       let injected = false;
-      if (this.verification.verifyPreInjection(processedText)) {
+      if (!input.skipInjection && this.verification.verifyPreInjection(processedText)) {
         this.lifecycle.transitionTo('INJECTING', traceId);
         injected = await this.observability.recordSpan(traceId, 'tool_injection', async () => {
           return await this.tooling.executeTool<string, boolean>('win32_inject_text', processedText);

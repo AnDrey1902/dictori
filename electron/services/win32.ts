@@ -482,6 +482,51 @@ export async function injectText(text: string): Promise<boolean> {
 export const injectTextUnicode = injectText;
 
 /**
+ * Foreground window handle of another application, or null when the foreground
+ * is unknown or belongs to Dictori itself (typing into our own HUD is useless).
+ */
+export function foregroundHwnd(): number | null {
+  if (process.platform !== 'win32' || !GetForegroundWindow || !GetWindowThreadProcessId) return null;
+  try {
+    const hwnd = GetForegroundWindow();
+    if (!hwnd) return null;
+    const pidHolder = [0];
+    GetWindowThreadProcessId(hwnd, pidHolder);
+    if (!pidHolder[0] || pidHolder[0] === process.pid) return null;
+    return Number(hwnd) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * SendInput-only injection for the live stream: no focus restore and no
+ * clipboard fallback, so streaming never touches the clipboard.
+ */
+export function injectTextFast(text: string): boolean {
+  if (process.platform !== 'win32') return false;
+  return sendInputUnicode(text);
+}
+
+/** Take injected text back with synthetic Backspace presses (live stream replacement) */
+export function injectBackspaces(count: number): boolean {
+  if (process.platform !== 'win32' || !SendInput || !koffi) return false;
+  const presses = Math.max(0, Math.min(4000, Math.floor(count)));
+  if (presses === 0) return true;
+  try {
+    const inputs: any[] = [];
+    for (let i = 0; i < presses; i++) {
+      inputs.push({ type: INPUT_KEYBOARD, ki: { wVk: 0x08, wScan: 0, dwFlags: 0, time: 0, dwExtraInfo: 0 }, padding: 0 });
+      inputs.push({ type: INPUT_KEYBOARD, ki: { wVk: 0x08, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 }, padding: 0 });
+    }
+    return SendInput(inputs.length, inputs, koffi.sizeof('INPUT')) > 0;
+  } catch (err) {
+    console.warn('[Platform] Backspace injection failed:', err);
+    return false;
+  }
+}
+
+/**
  * Universal clipboard copy simulation across Windows, macOS, and Linux.
  */
 export function simulateCopy(): void {

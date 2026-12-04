@@ -57,6 +57,8 @@ export interface HarnessPipelineInput {
   selectedText?: string;
   /** dictation (default) or translate-mode dictation */
   mode?: DictationMode;
+  /** the live stream already typed the take into the document; caller injects the final text */
+  skipInjection?: boolean;
 }
 
 export interface HarnessPipelineOutput {

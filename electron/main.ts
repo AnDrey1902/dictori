@@ -17,7 +17,15 @@ import path from 'path';
 import fs from 'fs';
 import { storage } from './services/storage';
 import { detectActiveContext } from './services/contextDetector';
-import { injectTextUnicode, simulateCopy, rememberForegroundWindow, releaseHeldModifiers } from './services/win32';
+import {
+  injectTextUnicode,
+  injectTextFast,
+  injectBackspaces,
+  foregroundHwnd,
+  simulateCopy,
+  rememberForegroundWindow,
+  releaseHeldModifiers
+} from './services/win32';
 import { transcribeAudio, transcribePartial } from './services/sttService';
 import {
   checkLocalWhisperAvailable,
@@ -622,6 +630,10 @@ async function translateSelectionFromHotkey(selectedText: string, reason: string
   const settings = storage.getSettings();
 
   try {
+    // Private mode promises no cloud calls: translation is LLM-only, so refuse it
+    if (settings.privateMode === true) {
+      throw new Error('Приватный режим: перевод требует облачную модель. Отключите приватный режим.');
+    }
     const translated = await translateTextWithLLM(selectedText, settings.translateTargetLang || 'en', context);
     await injectTextUnicode(translated);
 
@@ -954,20 +966,39 @@ function setupIpcHandlers() {
     const context = lastActiveContext || detectActiveContext();
     const selectedText = currentSelectionText;
     currentSelectionText = ''; // Consume once
+    // Live streaming already typed words into the document: the final pass replaces them
+    const streamed = liveTyped.length > 0 && liveWindowMatches();
 
-    const result = await harness.execute({
-      audioBuffer,
-      mimeType,
-      requestedContext: context,
-      selectedText,
-      mode
-    });
+    try {
+      const result = await harness.execute({
+        audioBuffer,
+        mimeType,
+        requestedContext: context,
+        selectedText,
+        mode,
+        skipInjection: streamed
+      });
 
-    if (result.macroCreated && settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.webContents.send('storage:snippets-changed', storage.getSnippets());
+      if (result.macroCreated && settingsWindow && !settingsWindow.isDestroyed()) {
+        settingsWindow.webContents.send('storage:snippets-changed', storage.getSnippets());
+      }
+
+      if (streamed) {
+        // Backspace the raw streamed words, then type the polished text in place
+        const replaced = clearLiveTyped();
+        const macro = result.macroCreated || result.macroSaved;
+        result.injected = replaced && !macro && result.text
+          ? await injectTextUnicode(result.text)
+          : false;
+      }
+
+      return result;
+    } finally {
+      liveAccept = false;
+      liveTyped = '';
+      liveTypeBroken = false;
+      liveTargetHwnd = null;
     }
-
-    return result;
   });
 
   // Live preview for the HUD: local-only decode of the audio captured so far.
@@ -985,14 +1016,59 @@ function setupIpcHandlers() {
 
   // Live text while dictating: the tinyasr engine keeps a session open and
   // decodes pushed audio as it arrives, so nothing re-decodes the whole take.
+  // Committed words are typed where the caret is, not parked in the HUD badge.
+  let liveTyped = '';                        // what this take already typed
+  let liveTargetHwnd: number | null = null;  // the window the take types into
+  let liveTypeBroken = false;                // stream rewritten or window lost: stop typing
+  let liveAccept = false;                    // the take is still recording
+
+  const liveWindowMatches = () =>
+    process.platform === 'win32' && liveTargetHwnd !== null && foregroundHwnd() === liveTargetHwnd;
+
+  const clearLiveTyped = (): boolean => {
+    if (liveTyped.length === 0) return true;
+    if (!liveWindowMatches() || !injectBackspaces(liveTyped.length)) return false;
+    liveTyped = '';
+    return true;
+  };
+
+  // true when the streamed words now live in the app, so the HUD can stay quiet
+  const typeLiveCommitted = (committed: string): boolean => {
+    if (!liveAccept || liveTypeBroken || process.platform !== 'win32' || liveTargetHwnd === null) return false;
+    if (!liveWindowMatches()) {
+      liveTypeBroken = true;
+      return false;
+    }
+    if (!committed.startsWith(liveTyped) && !clearLiveTyped()) {
+      // A rewrite we cannot take back must not be typed twice
+      liveTypeBroken = true;
+      return false;
+    }
+    const delta = committed.slice(liveTyped.length);
+    if (delta && !injectTextFast(delta)) {
+      liveTypeBroken = true;
+      return false;
+    }
+    liveTyped = committed;
+    return liveTyped.length > 0;
+  };
+
   ipcMain.handle('stt:live-start', async () => {
+    liveTyped = '';
+    liveTypeBroken = false;
+    liveAccept = true;
+    liveTargetHwnd = null;
     const settings = storage.getSettings();
     if ((settings.provider || 'groq') !== 'local') return { ok: false };
     const modelId = settings.localModelId;
     if (!modelId || !isLiveStreamingSupported(modelId)) return { ok: false };
+    liveTargetHwnd = foregroundHwnd();
     try {
-      return { ok: await startLiveStream(modelId, settings.language || 'ru') };
+      const ok = await startLiveStream(modelId, settings.language || 'ru');
+      if (!ok) liveTargetHwnd = null;
+      return { ok };
     } catch {
+      liveTargetHwnd = null;
       return { ok: false };
     }
   });
@@ -1002,12 +1078,26 @@ function setupIpcHandlers() {
     const src = Buffer.from(pcm);
     const samples = new Float32Array(Math.floor(src.byteLength / 4));
     for (let i = 0; i < samples.length; i++) samples[i] = src.readFloatLE(i * 4);
-    return pushLiveAudio(samples);
+    const update = await pushLiveAudio(samples);
+    return { ...update, typed: typeLiveCommitted(update.committed) };
   });
 
   ipcMain.handle('stt:live-stop', () => {
+    // A push still in flight must not land after the take ended
+    liveAccept = false;
     stopLiveStream();
     return { ok: true };
+  });
+
+  // Take the streamed words back when the take is cancelled or too short
+  ipcMain.handle('stt:live-discard', () => {
+    const discarded = liveTyped.length;
+    liveAccept = false;
+    clearLiveTyped();
+    liveTyped = '';
+    liveTypeBroken = false;
+    liveTargetHwnd = null;
+    return { ok: true, discarded };
   });
 
   ipcMain.handle('stt:check-local', () => checkLocalWhisperAvailable());
