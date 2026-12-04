@@ -42,3 +42,9 @@ __pycache__/
 
 # Agent metadata
 .freebuff/
+
+# Bench: corpus and results are generated (npm run bench:corpus / npm run bench)
+bench/corpus/*.wav
+bench/corpus/manifest.json
+bench/results/
+tests/bench.js

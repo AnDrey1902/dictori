@@ -1,0 +1,44 @@
+{
+  "phrases": [
+    {
+      "lang": "ru",
+      "tag": "clean",
+      "text": "Передай, пожалуйста, что сегодняшняя встреча переносится на пятницу в одиннадцать часов утра."
+    },
+    {
+      "lang": "ru",
+      "tag": "clean",
+      "text": "Создай задачу в трекере: проверить интеграцию с сервером авторизации до конца недели."
+    },
+    {
+      "lang": "ru",
+      "tag": "terms",
+      "text": "В релизе одна целая пять ноль починили живой ввод, добавили бенчмарк и хотворды для локальных моделей."
+    },
+    {
+      "lang": "ru",
+      "tag": "numbers",
+      "text": "Скинь сто двадцать пять тысяч рублей на счёт заказчика и приложи акт, документ номер триста сорок два."
+    },
+    {
+      "lang": "ru",
+      "tag": "long",
+      "text": "Добрый день. Хочу коротко подвести итоги недели: мы закончили работу над локальным движком, снизили задержку при обработке коротких фраз и обновили документацию для новой версии программы, чтобы пользователи могли сами скачать модель и настроить её под свои задачи без лишних действий."
+    },
+    {
+      "lang": "en",
+      "tag": "clean",
+      "text": "Please send the updated contract to the finance team before the end of the day."
+    },
+    {
+      "lang": "en",
+      "tag": "terms",
+      "text": "We shipped version one point five with live typing, hotwords and a benchmark for the local whisper models."
+    },
+    {
+      "lang": "en",
+      "tag": "long",
+      "text": "Good morning everyone. This week we finished the local engine work, cut the latency for short phrases and rewrote the setup guide so people can download a model and run dictation without any extra configuration."
+    }
+  ]
+}
