@@ -2,6 +2,7 @@ import { net } from 'electron';
 import { storage } from './storage';
 import { transcribeAudioLocal, checkLocalWhisperAvailable } from './localWhisper';
 import { postBuffer } from './httpClient';
+import { buildSttPrompt } from './hotwords';
 
 // Polyfill global Blob for any secondary libraries if missing in Node
 if (typeof (globalThis as any).Blob === 'undefined') {
@@ -121,13 +122,9 @@ export async function transcribeAudio(audioBuffer: Buffer, mimeType = 'audio/wav
     fields.language = speechLang;
   }
 
-  // Context prompt prevents hallucination
-  const dictionary = storage.getDictionary();
-  if (dictionary.length > 0) {
-    const terms = dictionary.slice(0, 10).map(d => d.word).join(', ');
-    const promptPrefix = speechLang === 'en' ? 'English speech:' : speechLang === 'auto' ? 'Speech terms:' : 'Русская речь:';
-    fields.prompt = `${promptPrefix} ${terms}`;
-  }
+  // Context prompt prevents hallucination (same terms as the local engines)
+  const prompt = buildSttPrompt(speechLang);
+  if (prompt) fields.prompt = prompt;
 
   const { contentType, body } = buildMultipart(fields, {
     name: 'file',

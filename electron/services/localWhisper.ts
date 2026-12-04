@@ -6,6 +6,7 @@ import http from 'http';
 import { Worker } from 'worker_threads';
 import { TranscriptionResult } from './sttService';
 import { storage } from './storage';
+import { buildSttPrompt } from './hotwords';
 import {
   getWhisperCliPath,
   getTranscribeDllDir,
@@ -454,7 +455,7 @@ async function ensureWhisperServer(modelPath: string): Promise<boolean> {
 }
 
 /** Multipart POST of a wav file to whisper-server /inference */
-function postWavToServer(wavPath: string, language: string): Promise<string> {
+function postWavToServer(wavPath: string, language: string, prompt?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const boundary = '----SpeakyBoundary' + Date.now();
     const chunks: Buffer[] = [];
@@ -463,6 +464,9 @@ function postWavToServer(wavPath: string, language: string): Promise<string> {
     // otherwise it is dropped and the server silently falls back to English.
     if (language) {
       chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n${language}\r\n`));
+    }
+    if (prompt) {
+      chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n${prompt}\r\n`));
     }
     chunks.push(Buffer.from(
       `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n`));
@@ -494,7 +498,8 @@ function postWavToServer(wavPath: string, language: string): Promise<string> {
 async function transcribeWithWhisperCpp(
   modelPath: string,
   tempPath: string,
-  language: string
+  language: string,
+  prompt?: string
 ): Promise<string> {
   const warm = keepWarmMinutes() > 0;
   if (warm) {
@@ -502,7 +507,7 @@ async function transcribeWithWhisperCpp(
     const ok = await ensureWhisperServer(modelPath);
     if (ok) {
       try {
-        const text = await postWavToServer(tempPath, language);
+        const text = await postWavToServer(tempPath, language, prompt);
         armIdleUnload();
         return text;
       } catch {
@@ -519,6 +524,8 @@ async function transcribeWithWhisperCpp(
   args.push('-t', String(threads));
   // Always pass -l: whisper-cli also defaults to English without it
   args.push('-l', language || 'auto');
+  // Dictionary terms as initial prompt: whisper-cli takes only the long form
+  if (prompt) args.push('--prompt', prompt);
 
   return new Promise<string>((resolve, reject) => {
     const proc = spawn(cliPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -565,9 +572,11 @@ export async function transcribeAudioLocal(
   const { file: modelFile, engine } = resolved;
 
   let text: string;
+  // Decoded once: the in-process engines need PCM, and the duration comes from it
+  const wav = decodeWavToMono16k(audioBuffer);
+  const durationSeconds = wav && wav.sampleRate ? wav.samples.length / wav.sampleRate : 0;
   if (engine === 'transcribe.cpp' || engine === 'tinyasr') {
     // In-process engines: decode WAV → Float32 PCM ourselves
-    const wav = decodeWavToMono16k(audioBuffer);
     if (!wav) throw new Error('Ожидается WAV PCM16 от рекордера');
     const pcm = resampleLinear(wav.samples, wav.sampleRate);
     const r = await transcribeWithEngine(
@@ -589,7 +598,7 @@ export async function transcribeAudioLocal(
     );
     try {
       await fs.promises.writeFile(tempPath, audioBuffer);
-      text = await transcribeWithWhisperCpp(modelFile, tempPath, language);
+      text = await transcribeWithWhisperCpp(modelFile, tempPath, language, buildSttPrompt(language));
     } finally {
       fs.promises.unlink(tempPath).catch(() => {});
     }
@@ -602,7 +611,7 @@ export async function transcribeAudioLocal(
     .replace(/\s+/g, ' ')
     .trim();
 
-  return { text: cleaned, durationSeconds: 0, latencyMs };
+  return { text: cleaned, durationSeconds, latencyMs };
 }
 
 /* ── Live streaming (tinyasr sessions) ─────────────────────────────── */
