@@ -6,7 +6,7 @@ import { VerificationManager } from '../verification/VerificationManager';
 import { GovernanceManager } from '../governance/GovernanceManager';
 import { HarnessPipelineInput, HarnessPipelineOutput } from '../types';
 import { transcribeAudio } from '../../services/sttService';
-import { cleanTextRules, refineTextWithLLM, rewriteTextWithLLM, translateTextWithLLM } from '../../services/llmProcessor';
+import { cleanTextRules, isLlmRefineEnabled, refineTextWithLLM, rewriteTextWithLLM, translateTextWithLLM } from '../../services/llmProcessor';
 import { parseVoiceMacroCommand } from '../../services/macroParser';
 import { learnDictionaryFromCorrection } from '../../services/dictionaryLearning';
 import { storage } from '../../services/storage';
@@ -183,8 +183,9 @@ export class ExecutionManager {
       const govFilter = this.governance.filterPII(processedText);
       processedText = govFilter.redactedText;
 
-      // 7b. Learning: same-shaped word fixes become snippets after a few repeats.
-      if (!isTranslate && !isRewrite && !privateMode) {
+      // 7b. Learning: only rules-only dictations. LLM edits (cases, synonyms) are
+      // not engine errors — learning them turns «москва» into a global «москве».
+      if (!isTranslate && !isRewrite && !privateMode && !isLlmRefineEnabled()) {
         try {
           learnDictionaryFromCorrection(sttResult.text, processedText);
         } catch (err) {

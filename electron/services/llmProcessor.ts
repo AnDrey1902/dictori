@@ -237,15 +237,18 @@ function stripCorrectionsEnvelope(output: string): string {
   return out.trim();
 }
 
+/** True when refine will go through the LLM instead of cleanTextRules alone. */
+export function isLlmRefineEnabled(): boolean {
+  return storage.getSettings().aiCorrection !== false && hasConfiguredLLM();
+}
+
 /**
  * AI Speech Text Corrector:
  * Uses the active custom prompt template with the configured LLM provider
  * (Groq qwen3.8-27b / OpenAI gpt-4o-mini), rule-based fallback offline.
  */
 export async function refineTextWithLLM(text: string, context: ActiveContext): Promise<string> {
-  const settings = storage.getSettings();
-
-  if (settings.aiCorrection === false || !hasConfiguredLLM()) {
+  if (!isLlmRefineEnabled()) {
     return cleanTextRules(text, context);
   }
 
