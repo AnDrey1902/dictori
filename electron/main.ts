@@ -1070,6 +1070,9 @@ function setupIpcHandlers() {
   });
 
   ipcMain.handle('stt:transcribe', async (_event, audioArrayBuffer: ArrayBuffer, mimeType = 'audio/wav', mode: DictationMode = 'dictation') => {
+    // Stop the live stream at once: a partial still in flight must not append
+    // words after the final text has been typed.
+    liveAccept = false;
     const audioBuffer = Buffer.from(audioArrayBuffer);
     const context = lastActiveContext || detectActiveContext();
     const selectedText = currentSelectionText;

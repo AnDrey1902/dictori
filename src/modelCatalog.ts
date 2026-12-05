@@ -63,7 +63,12 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
   }
 ];
 
-const TINYASR_BASE = 'https://raw.githubusercontent.com/dkaraush/tinyasr/main/models';
+/**
+ * Pinned upstream commit: models must not drift silently under the catalog's
+ * size/WER figures. Bump it together with the sha256/bytes below.
+ */
+const TINYASR_COMMIT = 'fd5849b95a9bc7512f0c834158451aae219191fe';
+const TINYASR_BASE = `https://raw.githubusercontent.com/dkaraush/tinyasr/${TINYASR_COMMIT}/models`;
 
 MODEL_CATALOG.push({
   id: 'tinyasr-en-ru-uk',
@@ -71,8 +76,20 @@ MODEL_CATALOG.push({
   engine: 'tinyasr',
   hfFile: 'en-ru-uk.tzf',
   files: [
-    { url: `${TINYASR_BASE}/en-ru-uk.tzf.gz`, file: 'en-ru-uk.tzf', gz: true },
-    { url: `${TINYASR_BASE}/silero_vad.onnx.gz`, file: 'silero_vad.onnx', gz: true }
+    {
+      url: `${TINYASR_BASE}/en-ru-uk.tzf.gz`,
+      file: 'en-ru-uk.tzf',
+      gz: true,
+      bytes: 33400935,
+      sha256: '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53'
+    },
+    {
+      url: `${TINYASR_BASE}/silero_vad.onnx.gz`,
+      file: 'silero_vad.onnx',
+      gz: true,
+      bytes: 1936861,
+      sha256: '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13'
+    }
   ],
   languages: ['ru', 'en', 'uk'],
   sizeMB: 34,
