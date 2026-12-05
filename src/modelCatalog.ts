@@ -89,10 +89,17 @@ MODEL_CATALOG.push({
       gz: true,
       bytes: 1936861,
       sha256: '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13'
+    },
+    {
+      url: `${TINYASR_BASE}/tinypar.tpar.gz`,
+      file: 'tinypar.tpar',
+      gz: true,
+      bytes: 714848,
+      sha256: 'e8b35212b43fd673de7fd86ced813fe44a2b126132a52b1c394d227e04917f4c'
     }
   ],
   languages: ['ru', 'en', 'uk'],
-  sizeMB: 34,
-  description: 'Английский, русский и украинский в одной крошечной модели (63M, ~46 МБ в RAM). WER: ru 5.5 / uk 6.1 / en 7.6 (FLEURS). Своя пунктуация и таймстемпы, работает на CPU.',
+  sizeMB: 35,
+  description: 'Английский, русский и украинский в одной крошечной модели (63M, ~46 МБ в RAM). WER: ru 5.5 / uk 6.1 / en 7.6 (FLEURS). Своя пунктуация, таймстемпы и абзацы в длинных диктовках (tinypar), работает на CPU.',
   requires: 'tinyasr'
 });

@@ -4,7 +4,7 @@
  * inference must never block the Electron main loop).
  *
  * Protocol (parent → worker):
- *   { type: 'open',  modelPath }                    → preload the models
+ *   { type: 'open',  modelPath }                    → preload the models (and tinypar.tpar beside them)
  *   { type: 'run',   samples: Float32Array, language, seq }
  *   { type: 'close' }                               → free the models
  * Worker → parent:
@@ -31,6 +31,9 @@ parentPort!.postMessage({ type: 'hello' });
 const loadFn = lib.func(
   'void *tinyasr_load(const uint8_t *asr, size_t asr_len, const uint8_t *vad, size_t vad_len, char *err, size_t err_len)'
 );
+const setParaFn = lib.func(
+  'int tinyasr_set_para(void *m, const uint8_t *para, size_t para_len, char *err, size_t err_len)'
+);
 const freeFn = lib.func('void tinyasr_free(void *m)');
 const setThreadsFn = lib.func('void tinyasr_set_threads(void *m, uint32_t threads)');
 const fileNewFn = lib.func(
@@ -48,6 +51,25 @@ const sessionFreeFn = lib.func('void tinyasr_session_free(void *s)');
 
 let models: unknown = null;
 let currentModel = '';
+
+/** A word of the library's JSON events; `join` = written without a space before it. */
+type TinyWord = { text?: string; join?: boolean };
+
+/** Words → text: keeps "\n" / "\n\n" paragraph breaks and the join flags. */
+function joinWords(words: TinyWord[]): string {
+  let out = '';
+  for (const w of words) {
+    const t = String(w?.text ?? '');
+    if (!t) continue;
+    if (t === '\n' || t === '\n\n') {
+      out = out.replace(/[ \t]+$/, '') + t;
+      continue;
+    }
+    if (out && !out.endsWith('\n') && !w.join) out += ' ';
+    out += t;
+  }
+  return out.replace(/[ \t]+\n/g, '\n').trim();
+}
 
 /* Live session state: committed words + the open sentence, updated per push */
 let session: unknown = null;
@@ -68,14 +90,17 @@ function applyEvents(raw: string | null | undefined): void {
   try { events = JSON.parse(String(raw)) || []; } catch { return; }
   for (const ev of events) {
     if (ev?.type === 'commit' && Array.isArray(ev.words)) {
-      const words = ev.words.map((w: any) => String(w?.text || '')).filter(Boolean);
+      const words = (ev.words as TinyWord[]).map((w) => joinWords([w])).filter(Boolean);
       if (words.length) liveCommitted = (liveCommitted ? liveCommitted + ' ' : '') + words.join(' ');
+    } else if (ev?.type === 'replace' && Array.isArray(ev.words)) {
+      // At finish tinypar replaces all committed words with the paragraph-formatted text
+      liveCommitted = joinWords(ev.words as TinyWord[]);
     } else if (ev?.type === 'partial') {
       const words = [...(ev.open || []), ...(ev.tail || [])].map((w: any) => String(w?.text || '')).filter(Boolean);
       livePartial = words.join(' ');
     }
   }
-  liveCommitted = liveCommitted.replace(/\s+/g, ' ').trim();
+  liveCommitted = liveCommitted.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').trim();
   livePartial = livePartial.replace(/\s+/g, ' ').trim();
 }
 
@@ -98,6 +123,17 @@ function loadModels(modelPath: string): void {
   // All logical cores: measured ~1.7x faster greedy pass than half of them
   const threads = Math.max(1, Math.min(8, os.cpus().length));
   try { setThreadsFn(m, threads); } catch {}
+  // Optional tinypar model next to the recognizer: makes long dictations come out as paragraphs
+  const paraPath = path.join(path.dirname(modelPath), 'tinypar.tpar');
+  if (fs.existsSync(paraPath)) {
+    const para = fs.readFileSync(paraPath);
+    if (setParaFn(m, para, para.length, err, err.length)) {
+      console.error('[tinyasr] tinypar loaded:', path.basename(paraPath));
+    } else {
+      const reason = err.toString('utf8').split('\0')[0] || 'неизвестная ошибка';
+      console.error('[tinyasr] tinyasr_set_para:', reason);
+    }
+  }
   models = m;
   currentModel = modelPath;
   console.error('[tinyasr] models loaded:', path.basename(modelPath), 'threads =', threads);
@@ -111,19 +147,17 @@ function runFile(modelPath: string, samples: Float32Array, language: string, bea
   const f = fileNewFn(models, samples, samples.length, langs, width);
   if (!f) throw new Error('tinyasr_file_new вернул NULL');
   try {
-    const parts: string[] = [];
+    const parts: TinyWord[] = [];
     for (;;) {
       const chunk = fileNextFn(f);
       if (!chunk) break;
       try {
         const arr = JSON.parse(String(chunk));
-        for (const w of arr || []) {
-          if (w && w.text) parts.push(String(w.text));
-        }
+        for (const w of (arr as TinyWord[]) || []) if (w && w.text) parts.push(w);
       } catch {}
     }
     const lang = String(fileLangFn(f) || '');
-    const text = parts.join(' ').replace(/\s+/g, ' ').trim();
+    const text = joinWords(parts);
     return lang ? `${lang}\u0000${text}` : text;
   } finally {
     fileFreeFn(f);

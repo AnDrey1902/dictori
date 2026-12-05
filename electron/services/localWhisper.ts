@@ -608,7 +608,9 @@ export async function transcribeAudioLocal(
   const cleaned = text
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\([^)]*\)/g, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   return { text: cleaned, durationSeconds, latencyMs };
