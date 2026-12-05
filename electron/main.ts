@@ -382,6 +382,21 @@ function createSettingsWindow() {
   });
 }
 
+/** Open the settings window on a specific tab (tray menu: dictionary, learning). */
+function openSettingsTab(tab: 'postprocess' | 'snippets' | 'general'): void {
+  createSettingsWindow();
+  if (!settingsWindow || settingsWindow.isDestroyed()) return;
+  const win = settingsWindow;
+  const send = () => {
+    if (!win.isDestroyed()) win.webContents.send('settings:open-tab', tab);
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', send);
+  } else {
+    send();
+  }
+}
+
 function createTray() {
   try {
     let iconPath = '';
@@ -432,6 +447,8 @@ function getTrayLabels() {
   if (isRu) {
     return {
       settings: 'Настройки и профили',
+      dictionary: 'Словарь терминов',
+      learning: 'Сниппеты и обучение',
       showWidget: 'Показать виджет',
       exit: 'Выход',
       tooltip: 'Dictori — голосовой ввод'
@@ -440,6 +457,8 @@ function getTrayLabels() {
 
   return {
     settings: 'Settings & Profiles',
+    dictionary: 'Dictionary',
+    learning: 'Snippets & Learning',
     showWidget: 'Show Widget',
     exit: 'Exit',
     tooltip: 'Dictori — AI Voice Assistant'
@@ -452,6 +471,15 @@ function updateTrayMenu() {
   tray.setToolTip(labels.tooltip);
 
   const contextMenu = Menu.buildFromTemplate([
+    {
+      label: labels.dictionary,
+      click: () => openSettingsTab('postprocess')
+    },
+    {
+      label: labels.learning,
+      click: () => openSettingsTab('snippets')
+    },
+    { type: 'separator' },
     {
       label: labels.settings,
       click: () => createSettingsWindow()

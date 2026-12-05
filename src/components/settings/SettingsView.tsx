@@ -25,6 +25,8 @@ import { ModelOnboarding } from './ModelOnboarding';
 
 type TabId = 'models' | 'postprocess' | 'translate' | 'snippets' | 'history' | 'general' | 'about';
 
+const TAB_IDS: TabId[] = ['models', 'postprocess', 'translate', 'snippets', 'history', 'general', 'about'];
+
 export const SettingsView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>('models');
   const [settings, setSettings] = useState<AppSettings>({
@@ -111,6 +113,14 @@ export const SettingsView: React.FC = () => {
       flashSaved();
     }
   };
+
+  // Tray menu opens the window on a specific tab (dictionary / snippets)
+  useEffect(() => {
+    const unsub = window.speakyAPI?.onOpenSettingsTab?.((tab: string) => {
+      if (TAB_IDS.includes(tab as TabId)) setActiveTab(tab as TabId);
+    });
+    return () => unsub?.();
+  }, []);
 
   const handleClearHistory = async () => {
     setHistory([]);

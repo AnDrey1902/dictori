@@ -223,6 +223,8 @@ export interface SpeakyAPI {
   /** Release all global shortcuts while the recorder listens (they would eat the keypress). */
   suspendHotkeys?: () => Promise<{ ok: boolean }>;
   resumeHotkeys?: () => Promise<{ ok: boolean }>;
+  /** Tray menu asked for a specific settings tab. */
+  onOpenSettingsTab?: (callback: (tab: string) => void) => () => void;
   registerCustomModel: (model: CustomLocalModel) => Promise<{ ok: boolean; error?: string }>;
   unregisterCustomModel: (modelId: string) => Promise<{ ok: boolean; error?: string }>;
 

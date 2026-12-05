@@ -61,6 +61,11 @@ const api = {
     ipcRenderer.invoke('hotkeys:check', accelerator),
   suspendHotkeys: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('hotkeys:suspend'),
   resumeHotkeys: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('hotkeys:resume'),
+  onOpenSettingsTab: (callback: (tab: string) => void) => {
+    const handler = (_event: any, tab: string) => callback(tab);
+    ipcRenderer.on('settings:open-tab', handler);
+    return () => ipcRenderer.removeListener('settings:open-tab', handler);
+  },
   openSettings: (): void => ipcRenderer.send('window:open-settings'),
   closeSettings: (): void => ipcRenderer.send('window:close-settings'),
   minimizeSettings: (): void => ipcRenderer.send('window:minimize-settings'),
