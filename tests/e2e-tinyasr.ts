@@ -57,7 +57,7 @@ async function main() {
   const r2 = await transcribeAudioLocal(buf, 'audio/wav', 'en', MODEL_ID);
   console.log(`[e2e] warm run ${Date.now() - t2}ms TEXT: ${r2.text}`);
 
-  const ok = /speech|recognition|weather|park/i.test(r2.text);
+  const ok = /morning|engine|dictation|recognition/i.test(r2.text);
   console.log('[e2e] RESULT:', ok ? 'PASS' : 'CHECK-TEXT');
 
   shutdownLocalWhisper();
