@@ -69,6 +69,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   groqApiKey: '',
   openaiApiKey: '',
   selectedMicId: 'default',
+  noiseProcessing: true,
   autoPunctuation: true,
   removeFillerWords: true,
   contextAwareMode: true,

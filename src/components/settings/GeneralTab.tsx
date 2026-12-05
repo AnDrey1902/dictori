@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AppSettings } from '../../types';
-import { Keyboard, Mic, Sparkles, Volume2, Power, RefreshCw, CheckCircle2, ArrowDownToLine, Languages, Globe, HardDrive, ShieldCheck } from 'lucide-react';
+import { Keyboard, Mic, Sparkles, Volume2, Power, RefreshCw, CheckCircle2, ArrowDownToLine, Languages, Globe, HardDrive, ShieldCheck, AudioLines } from 'lucide-react';
 import packageJson from '../../../package.json';
 import { getTranslations } from '../../utils/i18n';
 import { Badge, Button, ProgressBar, Select, SettingRow, Switch, TabHeader } from '../common/ui';
@@ -160,6 +160,14 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({ settings, onChange }) =>
             PTT
           </button>
         </div>
+      </SettingRow>
+
+      {/* Noise suppression + AGC */}
+      <SettingRow icon={AudioLines} title={t.noiseProcTitle} desc={t.noiseProcDesc}>
+        <Switch
+          checked={settings.noiseProcessing !== false}
+          onChange={(v) => onChange({ noiseProcessing: v })}
+        />
       </SettingRow>
 
       {/* AI correction */}

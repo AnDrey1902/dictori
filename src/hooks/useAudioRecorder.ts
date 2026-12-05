@@ -64,7 +64,11 @@ class LevelProcessor {
   private gate = 1;
   private noiseFloor = 0.004;
 
+  constructor(private readonly enabled = true) {}
+
   process(input: Float32Array): Float32Array {
+    if (!this.enabled) return input;
+
     let sum = 0;
     for (let i = 0; i < input.length; i += 4) sum += input[i] * input[i];
     const rms = Math.sqrt(sum / Math.max(1, Math.ceil(input.length / 4)));
@@ -155,19 +159,21 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
     try {
       // Query user's selected microphone from settings if configured
       let preferredDeviceId: string | undefined;
+      let noiseProcessing = true;
       try {
         const s = await window.speakyAPI?.getSettings?.();
         if (s?.selectedMicId && s.selectedMicId !== 'default') {
           preferredDeviceId = s.selectedMicId;
         }
+        noiseProcessing = s?.noiseProcessing !== false;
       } catch {}
 
       // Try high-quality constraints first; gracefully fallback to basic audio on older sound cards
       let stream: MediaStream;
       const audioConstraints: MediaTrackConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
+        echoCancellation: noiseProcessing,
+        noiseSuppression: noiseProcessing,
+        autoGainControl: noiseProcessing
       };
       if (preferredDeviceId) {
         audioConstraints.deviceId = { exact: preferredDeviceId };
@@ -189,10 +195,11 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
       const source = audioCtx.createMediaStreamSource(stream);
       sourceRef.current = source;
 
-      // 85Hz High-pass filter removes sub-bass rumble, desk thumps, 50/60Hz AC hum
+      // 85Hz High-pass filter removes sub-bass rumble, desk thumps, 50/60Hz AC hum.
+      // 10Hz is the bypass: the filter stays in the graph but leaves audio intact.
       const highpass = audioCtx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = 85;
+      highpass.frequency.value = noiseProcessing ? 85 : 10;
 
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
@@ -204,7 +211,7 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
       chunkRef.current = [];
       liveAccRef.current = [];
       liveAccLenRef.current = 0;
-      levelProcessorRef.current = new LevelProcessor();
+      levelProcessorRef.current = new LevelProcessor(noiseProcessing);
       vadRef.current = freshVad();
       autoStopFiredRef.current = false;
       processor.onaudioprocess = (e) => {

@@ -28,6 +28,8 @@ export interface AppSettings {
   groqApiKey: string;
   openaiApiKey: string;
   selectedMicId: string;
+  /** front-end AGC + noise gate (+ browser suppression/AGC); false = raw mic */
+  noiseProcessing?: boolean;
   autoPunctuation: boolean;
   removeFillerWords: boolean;
   contextAwareMode: boolean;
