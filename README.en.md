@@ -6,7 +6,7 @@
 >
 > Inside is a **curated set of optimal models**: a speed-to-quality balance that covers most everyday needs. Want maximum speed and accuracy — cloud Groq (~200 ms). Want confidentiality — local models: your voice is processed on your computer and **never leaves it**.
 >
-> Dictate text into **any app** — from a terminal to Word. GigaAM and Parakeet run offline on your GPU/CPU.
+> Dictate text into **any app** — from a terminal to Word. GigaAM, Parakeet and tinyasr run offline on your CPU/GPU.
 
 [![Release](https://img.shields.io/github/v/release/AnDrey1902/dictori?color=blue&label=Version)](https://github.com/AnDrey1902/dictori/releases/latest)
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%20(exe)-success?logo=windows)](https://github.com/AnDrey1902/dictori/releases/latest)
@@ -27,21 +27,32 @@ Dictori doesn't dump dozens of models on you — it ships a **curated optimal se
 - ☁️ **Speed and quality first** — cloud **Groq Whisper** (`whisper-large-v3-turbo` on LPU chips, ~150–300 ms, free up to 14,400 requests/day). OpenAI Whisper-1 is available as an alternative.
 - 🔒 **Privacy first** — one of the **local models**: audio is processed right on your computer, no internet, no keys.
 
-**Local catalog (4 models, one-click download):**
+**Local catalog (5 models, one-click download):**
 
   | Model | Engine | Languages | Size | Speed |
   | :--- | :--- | :--- | :--- | :--- |
+  | **tinyasr en-ru-uk** (63M) | tinyasr (CPU) | ru / en / uk | 35 MB | ⚡⚡ ~0.5–2 s |
   | **GigaAM v3 RNNT** (Q5_K_M) | transcribe.cpp (GPU/CPU) | Russian | 207 MB | ⚡ ~1–2 s |
   | **Parakeet TDT v3** (Q5_K_M) | transcribe.cpp (GPU/CPU) | 25 languages (en/uk/de/fr…) | 549 MB | ⚡ ~1–2 s warm |
   | **Whisper Large v3 Turbo** (Q4_K_M) | transcribe.cpp (CPU) | ~100 languages + translate | 536 MB | 🐢 maximum accuracy |
   | **Whisper Small** (Q6_K) | transcribe.cpp (CPU) | ~99 languages | 212 MB | 🐢 compact, for weaker PCs |
 
-  Recommendation: **GigaAM v3** — for Russian, **Parakeet TDT v3** — for Ukrainian and European languages. **Whisper Turbo** — when you need ~100 languages and translate mode. All in-app descriptions are available in 8 languages.
+  Recommendation: **tinyasr** — the lightest and fastest on CPU (ru/en/uk in one model), **GigaAM v3** — for Russian on GPU, **Parakeet TDT v3** — for Ukrainian and European languages. **Whisper Turbo** — when you need ~100 languages and translate mode. All in-app descriptions are available in 8 languages.
 
-- **Two built-in engines — nothing to install:** `transcribe.dll` (Vulkan acceleration for GigaAM/Parakeet, the model stays in RAM between dictations, configurable idle unload) and `whisper.cpp` (cli + server with in-memory model retention). No Python required.
+**🚀 tinyasr en-ru-uk — the lightest local model:**
+
+- **35 MB instead of hundreds:** one tiny network (63M parameters) for Russian, English and Ukrainian — ~46 MB in RAM, downloads in seconds.
+- **Fastest on CPU:** RTF ~0.1 (55 s of speech → ~5.5 s), ~0.6 s warm start, no GPU needed — fine on weak laptops.
+- **Dictation-grade quality:** WER ru 5.5 / uk 6.1 / en 7.6 (FLEURS), its own punctuation and timestamps — no external LLM.
+- **Live preview:** text shows up in the HUD while you are still speaking — no waiting for the end of the recording.
+- **Paragraphs:** tinypar inserts line breaks in long dictations, and they survive into the dictated text.
+- **Three languages, one model:** no switching models between Russian, English and Ukrainian speech.
+
+- **Three built-in engines — nothing to install:** `transcribe.dll` (Vulkan acceleration for GigaAM/Parakeet, the model stays in RAM between dictations, configurable idle unload), `whisper.cpp` (cli + server with in-memory model retention) and `tinyasr.dll` (a tiny CPU model with streaming and paragraphs). No Python required.
 - **Bring your own model:** an already-downloaded GGUF/GGML model connects in one click — the engine (`transcribe.cpp` / `whisper.cpp`) is detected automatically; files are never copied or deleted.
 - **Cloud STT:** Groq Whisper (`whisper-large-v3-turbo`, ~150–300 ms on LPU) and OpenAI Whisper-1.
 - **Auto fallback:** no network or key — cloud mode transparently falls back to a local model and vice versa.
+- **VAD endpointing:** silence before and after the utterance is trimmed (0.25 s pre-roll) and the recording stops itself after a 3 s pause — fewer hallucinations, faster decode.
 - **Resumable downloads:** model downloads resume after a network drop (up to 8 retries); corrupt files are discarded.
 
 <img src="docs/screenshots/postprocessing-en.png" alt="Dictori — LLM post-processing: Groq, OpenAI, Gemini, OpenAI-compatible" width="880">
@@ -71,7 +82,7 @@ Click a field → press a combination → done. The recorder checks whether the 
 
 ### 🎛️ More
 
-- **Floating HUD capsule** with a live equalizer, timer and statuses (recording / processing / result).
+- **Floating HUD capsule** with a live equalizer, timer, partial text while you speak and statuses (recording / processing / result).
 - **Auto-replace:** a term dictionary (PostgreSQL, Kubernetes…) and editable snippet macros ("my email" → the address).
 - **Dictation history** with Markdown/TXT export.
 - **Native `SendInput` insertion** — the clipboard stays untouched.
@@ -87,7 +98,7 @@ Click a field → press a combination → done. The recorder checks whether the 
 | | **Dictori** | **WisprFlow** | **Handy** |
 |:---|:---|:---|:---|
 | **Price** | ✅ Free, open source (MIT) | 💰 ~$12/mo subscription (Free: 2000 words/wk) | ✅ Free, open source |
-| **Local models** | ✅ GigaAM/Parakeet/Whisper + **your own model** | ⚠️ Paid tier only | ✅ Whisper and others |
+| **Local models** | ✅ tinyasr (35 MB, ru/en/uk), GigaAM/Parakeet/Whisper + **your own model** | ⚠️ Paid tier only | ✅ Whisper and others |
 | **Cloud STT** | ✅ Groq (~200 ms) + OpenAI | ✅ Its own cloud engine | ❌ Local only |
 | **LLM post-processing** | ✅ Groq / OpenAI / Gemini / any OpenAI-compatible (Ollama, LM Studio…) | ✅ Built-in (custom styles on Pro) | ⚠️ Optional LLM text alignment only |
 | **Custom prompts** | ✅ Full CRUD, active template | ⚠️ Pro templates | ⚠️ Limited |
@@ -99,7 +110,7 @@ Click a field → press a combination → done. The recorder checks whether the 
 | **Cross-platform** | ✅ Windows, macOS (Linux targets in build) | ✅ Win/macOS | ✅ Win/macOS/Linux |
 | **Privacy** | ✅ Keys in DPAPI/Keychain, fully offline mode | ❌ Cloud by default | ✅ Fully offline |
 
-> **TL;DR:** WisprFlow is a polished paid cloud service; Handy is a minimalist offline dictation app with no LLM head; **Dictori** combines them: Groq's cloud speed, full offline via GigaAM/Parakeet (including your own models), LLM post-processing with any provider and custom prompts — free and open source.
+> **TL;DR:** WisprFlow is a polished paid cloud service; Handy is a minimalist offline dictation app with no LLM head; **Dictori** combines them: Groq's cloud speed, full offline via GigaAM/Parakeet and tinyasr (including your own models), LLM post-processing with any provider and custom prompts — free and open source.
 
 ---
 
@@ -110,9 +121,10 @@ Click a field → press a combination → done. The recorder checks whether the 
   - `GetForegroundWindow` / `QueryFullProcessImageNameW` — instant active-app detection
   - `SendInput` — direct Unicode input into the focused app (the clipboard stays clean)
 - **Audio:** Web Audio API, 16 kHz mono PCM
-- **STT engines (both bundled, no Python):**
+- **STT engines (all three bundled, no Python):**
   - **transcribe.cpp** (`transcribe.dll` via koffi in a worker thread) — GGUF models GigaAM/Parakeet/Whisper, Vulkan acceleration, the model lives in RAM
   - **whisper.cpp** (`whisper-cli.exe` / `whisper-server.exe`) — GGML models, optional in-memory model retention with idle unload
+  - **tinyasr** (`tinyasr.dll` via koffi in a worker thread) — a single 63M model for ru/en/uk, CPU-only, streaming sessions and tinypar paragraphs
 - **LLM layer:** a single chat-completions client with the selected provider's priority and auto fallback
 - **Model manager:** catalog + resumable downloads (HTTP Range), size validation, connecting user GGUF/GGML files
 - **Updates:** electron-updater → GitHub Releases
