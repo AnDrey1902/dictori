@@ -220,6 +220,9 @@ export interface SpeakyAPI {
   onModelProgress: (callback: (ev: ModelProgressEvent) => void) => () => void;
   pickModelFolder: (shape?: 'file' | 'folder') => Promise<{ path: string; suggestedName: string; detectedEngine?: ModelEngine } | null>;
   checkHotkey: (accelerator: string) => Promise<{ available: boolean; error?: string }>;
+  /** Release all global shortcuts while the recorder listens (they would eat the keypress). */
+  suspendHotkeys?: () => Promise<{ ok: boolean }>;
+  resumeHotkeys?: () => Promise<{ ok: boolean }>;
   registerCustomModel: (model: CustomLocalModel) => Promise<{ ok: boolean; error?: string }>;
   unregisterCustomModel: (modelId: string) => Promise<{ ok: boolean; error?: string }>;
 

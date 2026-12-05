@@ -41,16 +41,24 @@ function normalizeKeyName(key: string): string {
   return key.length === 1 ? key.toUpperCase() : key;
 }
 
+/**
+ * Key name from the physical key, not from the character produced: with a
+ * Russian layout e.key is 'т'/'ж' and Electron cannot register that, so the
+ * recorder used to answer "combination is busy" for perfectly fine hotkeys.
+ */
+function keyFromEvent(e: KeyboardEvent): string {
+  const code = e.code || '';
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^F\d{1,2}$/.test(code)) return code;
+  if (code === 'Backquote') return '`';
+  return normalizeKeyName(e.key);
+}
+
 /** Canonical Electron accelerator; null while only modifiers are held */
-function buildAccelerator(e: {
-  key: string;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
-  metaKey: boolean;
-}): string | null {
-  const key = normalizeKeyName(e.key);
+function buildAccelerator(e: KeyboardEvent): string | null {
   if (MODIFIER_KEYS.has(e.key)) return null;
+  const key = keyFromEvent(e);
 
   const isMac = typeof process !== 'undefined' && process.platform === 'darwin';
   const useMeta = e.metaKey;
@@ -88,8 +96,27 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
   const propsRef = useRef({ onChange, avoid });
   propsRef.current = { onChange, avoid };
 
+  // Global shortcuts are released while a combination is recorded: otherwise
+  // pressing the current (or any other app) shortcut triggers its action and the
+  // keypress never reaches this window, so the combination could not be changed.
+  const suspendedRef = useRef(false);
+  const suspend = () => {
+    if (suspendedRef.current) return;
+    suspendedRef.current = true;
+    void window.speakyAPI?.suspendHotkeys?.();
+  };
+  const resume = () => {
+    if (!suspendedRef.current) return;
+    suspendedRef.current = false;
+    void window.speakyAPI?.resumeHotkeys?.();
+  };
+  const resumeRef = useRef(resume);
+  resumeRef.current = resume;
+  useEffect(() => () => resumeRef.current(), []);
+
   useEffect(() => {
     if (!recording) return;
+    suspend();
     let active = true;
 
     const finish = () => {
@@ -100,18 +127,21 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
       window.removeEventListener('blur', onBlur);
     };
 
-    const onBlur = () => {
+    // Cancel: nothing is committed, so the shortcuts come back right away
+    const cancel = () => {
       finish();
       setRecording(false);
+      resume();
     };
+
+    const onBlur = () => cancel();
 
     const blockUp = (e: Event) => e.preventDefault();
 
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault(); // swallow browser defaults while recording
       if (e.key === 'Escape') {
-        finish();
-        setRecording(false);
+        cancel();
         return;
       }
       const accel = buildAccelerator(e);
@@ -121,28 +151,34 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
       setRecording(false);
       void (async () => {
         const { onChange: commit, avoid: avoidList } = propsRef.current;
-        if (avoidList.filter(Boolean).includes(accel)) {
-          setError(t.hotkeyTakenSelf);
-          return;
-        }
-        setError(null);
-        if (window.speakyAPI?.checkHotkey) {
-          setChecking(true);
-          try {
-            const res = await window.speakyAPI.checkHotkey(accel);
-            if (!res.available) {
-              setError(res.error || t.hotkeyTakenSystem);
-              return;
-            }
-          } catch {
-            /* validation unavailable — accept the combo */
-          } finally {
-            setChecking(false);
+        try {
+          if (avoidList.filter(Boolean).includes(accel)) {
+            setError(t.hotkeyTakenSelf);
+            return;
           }
+          setError(null);
+          if (window.speakyAPI?.checkHotkey) {
+            setChecking(true);
+            try {
+              // Checked while our own shortcuts are still released, so a key we
+              // already hold does not look taken by another application
+              const res = await window.speakyAPI.checkHotkey(accel);
+              if (!res.available) {
+                setError(res.error || t.hotkeyTakenSystem);
+                return;
+              }
+            } catch {
+              /* validation unavailable — accept the combo */
+            }
+          }
+          resume();
+          commit(accel);
+          setOkFlash(true);
+          setTimeout(() => setOkFlash(false), 1200);
+        } finally {
+          resume();
+          setChecking(false);
         }
-        commit(accel);
-        setOkFlash(true);
-        setTimeout(() => setOkFlash(false), 1200);
       })();
     };
 
@@ -155,6 +191,7 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({
   const startRecording = () => {
     if (recording) return;
     setError(null);
+    suspend();
     setRecording(true);
     inputRef.current?.focus();
   };

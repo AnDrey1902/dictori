@@ -59,6 +59,8 @@ const api = {
   // Window Controls
   checkHotkey: (accelerator: string): Promise<{ available: boolean; error?: string }> =>
     ipcRenderer.invoke('hotkeys:check', accelerator),
+  suspendHotkeys: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('hotkeys:suspend'),
+  resumeHotkeys: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('hotkeys:resume'),
   openSettings: (): void => ipcRenderer.send('window:open-settings'),
   closeSettings: (): void => ipcRenderer.send('window:close-settings'),
   minimizeSettings: (): void => ipcRenderer.send('window:minimize-settings'),

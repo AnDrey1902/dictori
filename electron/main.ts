@@ -565,6 +565,9 @@ function undoLastDictation(): boolean {
 
 function registerHotkeys() {
   globalShortcut.unregisterAll();
+  // unregisterAll also dropped the translate/undo keys: forget them so the next
+  // registration knows it must bring them back
+  translateRegisteredKey = null;
 
   const settings = storage.getSettings();
   const isMac = process.platform === 'darwin';
@@ -659,8 +662,14 @@ function registerHotkeys() {
   }
 }
 
+/* ── Shortcut capture mode (settings hotkey recorder) ─────────────── */
+let hotkeySuspendDepth = 0;
+
 /* ── Translate-mode hotkey (separate shortcut) ────────────────────── */
 let lastTranslateTimestamp = 0;
+// The accelerator this app currently holds for translate mode, so changing the
+// key in settings really moves it instead of leaving the old one registered.
+let translateRegisteredKey: string | null = null;
 
 /** Translate a captured text selection in place (no dictation round-trip). */
 async function translateSelectionFromHotkey(selectedText: string, reason: string): Promise<void> {
@@ -733,19 +742,25 @@ function showTranslateHud(): void {
 }
 
 function registerTranslateHotkey() {
-  try {
-    globalShortcut.unregister('Control+Shift+`');
-    globalShortcut.unregister('Control+Shift+~');
-  } catch {}
+  // Drop the key we registered last time, whatever it was
+  if (translateRegisteredKey) {
+    try { globalShortcut.unregister(translateRegisteredKey); } catch {}
+    translateRegisteredKey = null;
+  }
 
   const settings = storage.getSettings();
   if (settings.translateEnabled === false) return;
 
   const isMac = process.platform === 'darwin';
   const configured = settings.translateHotkey || 'Ctrl+Shift+`';
+  // Same normalization as the primary hotkey: 'Ctrl'/'Cmd' are not Electron names
+  const normalized = configured
+    .replace(/\bCtrl\b/gi, isMac ? 'CommandOrControl' : 'Control')
+    .replace(/\bCmd\b/gi, 'CommandOrControl')
+    .replace(/\bMeta\b/gi, 'Super');
   const candidates = [
     ...new Set([
-      configured,
+      normalized,
       ...(isMac ? ['CommandOrControl+Shift+`'] : ['Control+Shift+`', 'Control+Shift+~'])
     ])
   ];
@@ -782,8 +797,10 @@ function registerTranslateHotkey() {
 
       if (success) {
         console.log(`[Hotkeys] Successfully registered translate: ${key}`);
+        translateRegisteredKey = key;
         break;
       }
+      console.warn(`[Hotkeys] Translate key ${key} is busy or could not be registered`);
     } catch (err) {
       console.warn(`[Hotkeys] Translate key ${key} could not be registered:`, err);
     }
@@ -838,6 +855,29 @@ function setupIpcHandlers() {
     } catch (err: any) {
       return { available: false, error: err?.message || 'Некорректное сочетание' };
     }
+  });
+
+  // Recording a new hotkey in settings needs our own shortcuts out of the way:
+  // otherwise pressing e.g. Ctrl+Shift+` fires the global handler and the
+  // settings window never sees the key, so the combination could not be changed.
+  ipcMain.handle('hotkeys:suspend', () => {
+    hotkeySuspendDepth += 1;
+    if (hotkeySuspendDepth === 1) {
+      globalShortcut.unregisterAll();
+      translateRegisteredKey = null;
+      console.log('[Hotkeys] Suspended while a new combination is recorded');
+    }
+    return { ok: true };
+  });
+  ipcMain.handle('hotkeys:resume', () => {
+    if (hotkeySuspendDepth === 0) return { ok: true };
+    hotkeySuspendDepth -= 1;
+    if (hotkeySuspendDepth === 0) {
+      registerHotkeys();
+      registerTranslateHotkey();
+      console.log('[Hotkeys] Resumed');
+    }
+    return { ok: true };
   });
 
   ipcMain.handle('storage:get-settings', () => storage.getSettings());
