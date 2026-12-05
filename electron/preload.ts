@@ -76,7 +76,7 @@ const api = {
   // Audio & Transcription
   transcribeAudio: (audioData: ArrayBuffer, mimeType?: string, mode?: DictationMode) =>
     ipcRenderer.invoke('stt:transcribe', audioData, mimeType, mode || 'dictation'),
-  transcribePartial: (audioData: ArrayBuffer, mimeType?: string): Promise<{ text: string }> =>
+  transcribePartial: (audioData: ArrayBuffer, mimeType?: string): Promise<{ text: string; typed?: boolean }> =>
     ipcRenderer.invoke('stt:partial', audioData, mimeType || 'audio/wav'),
   liveStart: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('stt:live-start'),
   livePush: (pcm: ArrayBuffer): Promise<{ committed: string; partial: string; typed?: boolean }> =>

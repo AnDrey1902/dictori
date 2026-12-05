@@ -242,10 +242,11 @@ export interface SpeakyAPI {
     mode?: DictationMode
   ) => Promise<any>;
   /**
-   * Live preview of the audio captured so far. Local engine only: never
-   * injected, never stored in history, stale answers are discarded.
+   * Live preview of the audio captured so far. Local engine only: not stored in
+   * history, stale answers are discarded. `typed` says the preview was written
+   * straight into the focused field, so the HUD keeps its badge empty.
    */
-  transcribePartial?: (audioData: ArrayBuffer, mimeType?: string) => Promise<{ text: string }>;
+  transcribePartial?: (audioData: ArrayBuffer, mimeType?: string) => Promise<{ text: string; typed?: boolean }>;
 
   /**
    * Live streaming (tinyasr): a session stays open for the whole recording and

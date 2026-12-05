@@ -382,7 +382,10 @@ export const FloatingHud: React.FC = () => {
       try {
         const buffer = await snapshot.arrayBuffer();
         const res = await window.speakyAPI!.transcribePartial!(buffer, snapshot.type);
-        if (isRecordingRef.current && res?.text) setPartialText(res.text);
+        if (!isRecordingRef.current) return;
+        // Already typed into the field: the badge stays empty
+        if (res?.typed) setPartialText('');
+        else if (res?.text) setPartialText(res.text);
       } catch {
         // Preview is best-effort: a failed partial must never disturb dictation.
       } finally {

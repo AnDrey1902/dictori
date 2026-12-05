@@ -1099,7 +1099,11 @@ function setupIpcHandlers() {
     const seq = ++partialPreviewSeq;
     try {
       const text = await transcribePartial(Buffer.from(audioArrayBuffer), mimeType);
-      return { text: seq === partialPreviewSeq ? text : '' };
+      // Engines without a live stream (whisper.cpp/gigaam) still show their words
+      // where the caret is, not only in the HUD badge: same typing path as the
+      // live stream, so the final pass replaces it in place.
+      const typed = seq === partialPreviewSeq && text ? typeLiveCommitted(text) : false;
+      return { text: seq === partialPreviewSeq ? text : '', typed };
     } catch {
       return { text: '' };
     }
@@ -1162,23 +1166,18 @@ function setupIpcHandlers() {
     liveTyped = '';
     liveTypeBroken = false;
     liveAccept = true;
-    liveTargetHwnd = null;
-    liveTargetFocus = null;
+    // Where this take types: captured for every engine, because the partial
+    // preview path types into the same caret when no live stream is available.
+    liveTargetHwnd = foregroundHwnd();
+    liveTargetFocus = focusedControlHwnd();
     const settings = storage.getSettings();
     if ((settings.provider || 'groq') !== 'local') return { ok: false };
     const modelId = settings.localModelId;
     if (!modelId || !isLiveStreamingSupported(modelId)) return { ok: false };
-    liveTargetHwnd = foregroundHwnd();
-    liveTargetFocus = focusedControlHwnd();
     try {
       const ok = await startLiveStream(modelId, settings.language || 'ru');
-      if (!ok) {
-        liveTargetHwnd = null;
-        liveTargetFocus = null;
-      }
       return { ok };
     } catch {
-      liveTargetHwnd = null;
       return { ok: false };
     }
   });
