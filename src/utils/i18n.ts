@@ -29,6 +29,7 @@ export const I18N = {
     tabProviders: 'Нейросеть',
     tabGeneral: 'Настройки',
     tabSnippets: 'Автозамена',
+    tabDictionary: 'Словарь',
     tabHistory: 'История',
     tabModels: 'Модели',
     tabPostprocess: 'Постобработка',
@@ -266,6 +267,14 @@ export const I18N = {
     snippetsEmptyTitle: 'Шаблонов пока нет',
     snippetsEmptyDesc: 'Добавьте часто используемые фразы, адреса или подписи для быстрой вставки голосом.',
 
+    // Dictionary Tab
+    dictionaryTitle: 'Словарь терминов',
+    dictionarySubtitle: 'Термины, имена и аббревиатуры: распознанный текст всегда приводится к этому написанию — и офлайн, и после LLM',
+    dictionaryWordLabel: 'Правильное написание',
+    dictionaryWordPlaceholder: 'PostgreSQL',
+    dictionaryAdd: 'Добавить термин',
+    dictionaryEmptyDesc: 'Добавьте термины, которые распознаватель коверкает: PostgreSQL, Kubernetes, фамилии, названия проектов.',
+
     // History Tab
     historyTitle: 'История записей',
     historySubtitle: 'Локальный журнал надиктованных текстов',
@@ -302,6 +311,7 @@ export const I18N = {
     tabProviders: 'Neural Engine',
     tabGeneral: 'Settings',
     tabSnippets: 'Snippets',
+    tabDictionary: 'Dictionary',
     tabHistory: 'History',
     tabModels: 'Models',
     tabPostprocess: 'Post-processing',
@@ -538,6 +548,14 @@ export const I18N = {
     saveChanges: 'Save',
     snippetsEmptyTitle: 'No snippets yet',
     snippetsEmptyDesc: 'Add frequently used phrases, emails or boilerplate templates for instant voice expansion.',
+
+    // Dictionary Tab
+    dictionaryTitle: 'Term dictionary',
+    dictionarySubtitle: 'Terms, names and acronyms: recognized text is always forced to this spelling — offline and after the LLM',
+    dictionaryWordLabel: 'Correct spelling',
+    dictionaryWordPlaceholder: 'PostgreSQL',
+    dictionaryAdd: 'Add term',
+    dictionaryEmptyDesc: 'Add terms the recognizer gets wrong: PostgreSQL, Kubernetes, surnames, project names.',
 
     // History Tab
     historyTitle: 'Dictation History',

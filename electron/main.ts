@@ -383,7 +383,7 @@ function createSettingsWindow() {
 }
 
 /** Open the settings window on a specific tab (tray menu: dictionary, learning). */
-function openSettingsTab(tab: 'postprocess' | 'snippets' | 'general'): void {
+function openSettingsTab(tab: 'postprocess' | 'snippets' | 'dictionary' | 'general'): void {
   createSettingsWindow();
   if (!settingsWindow || settingsWindow.isDestroyed()) return;
   const win = settingsWindow;
@@ -473,7 +473,7 @@ function updateTrayMenu() {
   const contextMenu = Menu.buildFromTemplate([
     {
       label: labels.dictionary,
-      click: () => openSettingsTab('postprocess')
+      click: () => openSettingsTab('dictionary')
     },
     {
       label: labels.learning,
@@ -1214,12 +1214,13 @@ function setupIpcHandlers() {
   });
 
   ipcMain.handle('stt:live-push', async (_event, pcm: ArrayBuffer) => {
-    // Copy out of the transport buffer: koffi needs an aligned Float32Array
-    const src = Buffer.from(pcm);
-    const samples = new Float32Array(Math.floor(src.byteLength / 4));
-    for (let i = 0; i < samples.length; i++) samples[i] = src.readFloatLE(i * 4);
-    const update = await pushLiveAudio(samples);
-    return { ...update, typed: typeLiveCommitted(update.committed) };
+    // Cap reached or the caret is gone: stop streaming and let the final pass work
+    if (!liveAccept || liveTypeBroken) return { committed: '', partial: '', typed: false, stopped: true };
+    // koffi needs its own aligned Float32Array; the typed-array constructor copies
+    // the transport bytes natively (no per-sample loop)
+    const update = await pushLiveAudio(new Float32Array(pcm));
+    const typed = typeLiveCommitted(update.committed);
+    return { ...update, typed, stopped: liveTypeBroken };
   });
 
   ipcMain.handle('stt:live-stop', () => {

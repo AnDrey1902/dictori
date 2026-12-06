@@ -30,8 +30,12 @@ const SILENCE_STOP_MS = 3000;
 const PRE_ROLL_SEC = 0.25;
 /** Audio kept after the last voiced frame, so word tails are not clipped. */
 const TAIL_SEC = 0.35;
-/** Live streaming block size: 0.6 s keeps the decoder ahead of real time. */
-const LIVE_CHUNK_SEC = 0.6;
+/** Live streaming block size: 0.6 s keeps the decoder ahead of real time, but a
+ *  decode costs more the longer the take is, so the block grows with it — half
+ *  as many pushes is half the work and the stream stops falling behind. */
+function liveBlockSamples(elapsedSec: number): number {
+  return (elapsedSec < 8 ? 0.6 : elapsedSec < 20 ? 1.2 : 2) * 16000;
+}
 
 interface VadState {
   started: boolean;
@@ -226,7 +230,9 @@ export function useAudioRecorder(options: AudioRecorderOptions = {}): UseAudioRe
         if (onLiveChunk) {
           liveAccRef.current.push(resampleLinear(copy, audioCtx.sampleRate, 16000));
           liveAccLenRef.current += Math.floor(copy.length * (16000 / audioCtx.sampleRate));
-          if (liveAccLenRef.current >= 16000 * LIVE_CHUNK_SEC) {
+          // Elapsed time is already tracked by the VAD counter
+          const target = liveBlockSamples(vadRef.current.totalSamples / audioCtx.sampleRate);
+          if (liveAccLenRef.current >= target) {
             const block = concatChunks(liveAccRef.current);
             liveAccRef.current = [];
             liveAccLenRef.current = 0;

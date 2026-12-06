@@ -301,9 +301,28 @@ export const FloatingHud: React.FC = () => {
     liveBusyRef.current = true;
     try {
       while (liveChunksRef.current.length > 0 && !liveOff()) {
-        const pcm = liveChunksRef.current.shift()!;
-        const res = await window.speakyAPI?.livePush?.(pcm);
+        // One push per round: whatever queued up while the engine was decoding is
+        // merged into a single block instead of a run of small, O(n²)-ish pushes.
+        const queued = liveChunksRef.current.splice(0, liveChunksRef.current.length);
+        const totalSamples = queued.reduce((n, b) => n + (b.byteLength >> 2), 0);
+        const merged = new Float32Array(totalSamples);
+        let offset = 0;
+        for (const buf of queued) {
+          const view = new Float32Array(buf);
+          merged.set(view, offset);
+          offset += view.length;
+        }
+        const res = await window.speakyAPI?.livePush?.(merged.buffer as ArrayBuffer);
         if (liveOff()) break;
+        if (res?.stopped) {
+          // Streamed words reached the cap or the caret was lost: the rest is the
+          // final pass's job, so the engine is freed now instead of decoding on.
+          liveModeRef.current = 'off';
+          liveChunksRef.current = [];
+          setLivePreviewActive(false);
+          void window.speakyAPI?.liveStop?.();
+          break;
+        }
         if (!isRecordingRef.current) continue;
         if (res?.typed) {
           // Words are already at the caret; the badge stays empty
@@ -327,9 +346,13 @@ export const FloatingHud: React.FC = () => {
       samples.byteOffset + samples.byteLength
     ) as ArrayBuffer;
     liveChunksRef.current.push(pcm);
-    // A slow engine must not grow memory without bound
-    if (liveChunksRef.current.length > 60) {
-      liveChunksRef.current.splice(0, liveChunksRef.current.length - 60);
+    // A stalled engine must not grow memory without bound: keep the newest ~60 s of
+    // audio. A dropped block only shortens the live preview — the final pass
+    // re-decodes the whole take, so the text itself is not lost.
+    let bytes = 0;
+    for (const b of liveChunksRef.current) bytes += b.byteLength;
+    while (liveChunksRef.current.length > 1 && bytes > 60 * 64000) {
+      bytes -= liveChunksRef.current.shift()!.byteLength;
     }
     void drainLive();
   };

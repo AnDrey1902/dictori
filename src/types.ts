@@ -257,7 +257,7 @@ export interface SpeakyAPI {
    * text comes back as audio is pushed. Preview only — never injected.
    */
   liveStart?: () => Promise<{ ok: boolean }>;
-  livePush?: (pcm: ArrayBuffer) => Promise<{ committed: string; partial: string; typed?: boolean }>;
+  livePush?: (pcm: ArrayBuffer) => Promise<{ committed: string; partial: string; typed?: boolean; stopped?: boolean }>;
   liveStop?: () => Promise<{ ok: boolean }>;
   liveDiscard?: () => Promise<{ ok: boolean; discarded: number }>;
 

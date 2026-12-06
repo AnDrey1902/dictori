@@ -4,6 +4,7 @@ import {
   Wand2,
   Languages,
   BookmarkCheck,
+  BookOpen,
   History,
   Settings as SettingsIcon,
   Info,
@@ -15,17 +16,18 @@ import { ModelsTab } from './ModelsTab';
 import { PostprocessTab } from './PostprocessTab';
 import { TranslateTab } from './TranslateTab';
 import { SnippetsTab } from './SnippetsTab';
+import { DictionaryTab } from './DictionaryTab';
 import { HistoryTab } from './HistoryTab';
 import { AboutTab } from './AboutTab';
-import { AppSettings, TextSnippet, DictationHistoryItem, PromptTemplate } from '../../types';
+import { AppSettings, CustomWord, TextSnippet, DictationHistoryItem, PromptTemplate } from '../../types';
 import { DEFAULT_PROMPTS } from '../../defaultPrompts';
 import { getTranslations } from '../../utils/i18n';
 import { BRAND } from '../../brand';
 import { ModelOnboarding } from './ModelOnboarding';
 
-type TabId = 'models' | 'postprocess' | 'translate' | 'snippets' | 'history' | 'general' | 'about';
+type TabId = 'models' | 'postprocess' | 'translate' | 'snippets' | 'dictionary' | 'history' | 'general' | 'about';
 
-const TAB_IDS: TabId[] = ['models', 'postprocess', 'translate', 'snippets', 'history', 'general', 'about'];
+const TAB_IDS: TabId[] = ['models', 'postprocess', 'translate', 'snippets', 'dictionary', 'history', 'general', 'about'];
 
 export const SettingsView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>('models');
@@ -46,6 +48,7 @@ export const SettingsView: React.FC = () => {
     aiCorrection: true
   });
   const [snippets, setSnippets] = useState<TextSnippet[]>([]);
+  const [dictionary, setDictionary] = useState<CustomWord[]>([]);
   const [history, setHistory] = useState<DictationHistoryItem[]>([]);
   const [prompts, setPrompts] = useState<PromptTemplate[]>([]);
   const [savedBadge, setSavedBadge] = useState(false);
@@ -70,6 +73,7 @@ export const SettingsView: React.FC = () => {
       if (!s.onboardingDone && fresh) setShowOnboarding(true);
     });
     window.speakyAPI.getSnippets().then((sn: TextSnippet[]) => sn && setSnippets(sn));
+    window.speakyAPI.getDictionary().then((d: CustomWord[]) => d && setDictionary(d));
     window.speakyAPI.getHistory().then((h: DictationHistoryItem[]) => h && setHistory(h));
     window.speakyAPI.getPrompts?.().then((p: PromptTemplate[]) => p && setPrompts(p));
     const unsubSnippets = window.speakyAPI.onSnippetsChanged?.((sn: TextSnippet[]) => {
@@ -106,6 +110,14 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const handleSaveDictionary = async (next: CustomWord[]) => {
+    setDictionary(next);
+    if (window.speakyAPI) {
+      await window.speakyAPI.saveDictionary(next);
+      flashSaved();
+    }
+  };
+
   const handleSavePrompts = async (p: PromptTemplate[]) => {
     setPrompts(p);
     if (window.speakyAPI) {
@@ -134,6 +146,7 @@ export const SettingsView: React.FC = () => {
     { id: 'postprocess', label: t.tabPostprocess, icon: Wand2 },
     { id: 'translate', label: t.tabTranslate, icon: Languages },
     { id: 'snippets', label: t.tabSnippets, icon: BookmarkCheck },
+    { id: 'dictionary', label: t.tabDictionary, icon: BookOpen },
     { id: 'history', label: t.tabHistory, icon: History },
     { id: 'general', label: t.tabGeneral, icon: SettingsIcon },
     { id: 'about', label: t.tabAbout, icon: Info }
@@ -240,6 +253,13 @@ export const SettingsView: React.FC = () => {
             <SnippetsTab
               snippets={snippets}
               onSave={handleSaveSnippets}
+              uiLanguage={settings.uiLanguage}
+            />
+          )}
+          {activeTab === 'dictionary' && (
+            <DictionaryTab
+              dictionary={dictionary}
+              onSave={handleSaveDictionary}
               uiLanguage={settings.uiLanguage}
             />
           )}
