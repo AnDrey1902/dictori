@@ -42,7 +42,9 @@ console.error('[worker] init_backends ->', initSt);
 const LoadParams = koffi.struct('transcribe_model_load_params', {
   struct_size: 'uint64',
   backend: 'int32',
-  device: 'void *'
+  device: 'void *',
+  no_mmap: 'bool',
+  metadata_only: 'bool'
 });
 const openFn = lib.func('int transcribe_open(const char *path, const transcribe_model_load_params *load_params, const void *session_params, void **out_session)');
 const backendEnv = (process.env.SPEAKY_TC_BACKEND || '').toLowerCase();
@@ -77,13 +79,21 @@ const RunParams = koffi.struct('transcribe_run_params', {
   target_language: 'string',
   keep_special_tags: 'bool',
   family: 'void *',
-  spec_k_drafts: 'int32'
+  spec_k_drafts: 'int32',
+  vocabulary: 'void *',
+  n_vocabulary: 'int32',
+  prompt: 'string',
+  prefix: 'string',
+  transcript_style: 'int32'
 });
 const runFn = lib.func('int transcribe_run(void *session, const float *pcm, int n_samples, const transcribe_run_params *params)');
 const textFn = lib.func('const char *transcribe_full_text(const void *session)');
 const langFn = lib.func('const char *transcribe_detected_language(const void *session)');
-const backendFn = lib.func('const char *transcribe_model_backend(const void *session)');
+// transcribe.cpp 0.4+ takes the model, not the session, for backend introspection
+const getModelFn = lib.func('const void *transcribe_get_model(const void *session)');
+const backendFn = lib.func('const char *transcribe_model_backend(const void *model)');
 const closeFn = lib.func('void transcribe_close(void *session)');
+const backendOf = (s: unknown): string => String(backendFn(getModelFn(s)) || '');
 
 let session: unknown = null;
 let currentModelPath = '';
@@ -103,14 +113,20 @@ parentPort!.on('message', (msg: any) => {
       const file = path.basename(modelPath).toLowerCase();
       (workerData as any).modelName = file;
       if (session && currentModelPath === modelPath && currentLanguage === (msg.language || '')) {
-        parentPort!.postMessage({ type: 'ready', backend: backendFn(session) });
+        parentPort!.postMessage({ type: 'ready', backend: backendOf(session) });
         return;
       }
       if (session) { closeFn(session); session = null; }
       const backendRequest = resolveBackendRequest(file, modelPath);
       let loadParams: any = null;
       if (backendRequest !== 0) {
-        loadParams = { struct_size: Number(abiSizeFn(0)), backend: backendRequest, device: null };
+        loadParams = {
+          struct_size: Number(abiSizeFn(0)),
+          backend: backendRequest,
+          device: null,
+          no_mmap: false,
+          metadata_only: false
+        };
       }
       const buf = Buffer.alloc(8);
       let st: number;
@@ -125,11 +141,11 @@ parentPort!.on('message', (msg: any) => {
         return;
       }
       session = koffi.decode(buf, 'void *');
-      console.error('[worker] opened, backend =', backendFn(session));
+      console.error('[worker] opened, backend =', backendOf(session));
       currentModelPath = modelPath;
       currentModelFile = file;
       currentLanguage = msg.language || '';
-      parentPort!.postMessage({ type: 'ready', backend: backendFn(session) });
+      parentPort!.postMessage({ type: 'ready', backend: backendOf(session) });
 
     } else if (msg.type === 'run') {
       if (!session) {
@@ -151,11 +167,22 @@ parentPort!.on('message', (msg: any) => {
         target_language: null,
         keep_special_tags: false,
         family: null,
-        spec_k_drafts: specKOverride !== undefined ? specKOverride : -1
+        spec_k_drafts: specKOverride !== undefined ? specKOverride : -1,
+        vocabulary: null,
+        n_vocabulary: 0,
+        prompt: null,
+        prefix: null,
+        transcript_style: 0
       };
       let st: number;
       try {
         st = runFn(session, samples, samples.length, rp);
+        // 0.6.0 rejects language hints outside the model's language list
+        // (e.g. 'en' on Russian-only GigaAM) — retry without the hint.
+        if (st === 10 && rp.language) {
+          rp.language = null;
+          st = runFn(session, samples, samples.length, rp);
+        }
       } catch (e: any) {
         parentPort!.postMessage({ type: 'error', message: `run-call failed: ${e?.message || e}` });
         return;
@@ -175,7 +202,7 @@ parentPort!.on('message', (msg: any) => {
         type: 'result',
         text: cleaned,
         detectedLanguage: String(langFn(session) || ''),
-        backend: String(backendFn(session) || ''),
+        backend: backendOf(session),
         seq: msg.seq
       });
 

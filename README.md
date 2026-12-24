@@ -6,7 +6,7 @@
 >
 > Внутри — **оптимальный комплект отобранных моделей**: баланс скорости и качества, закрывающий большинство повседневных задач. Нужны максимальные скорость и точность — облачный Groq (~200 мс). Нужна конфиденциальность — локальные модели: голос обрабатывается на компьютере и **никуда не уходит**.
 >
-> Надиктуйте текст в **любое приложение** — от терминала до Word. GigaAM, Parakeet и tinyasr работают офлайн на вашем CPU/GPU.
+> Надиктуйте текст в **любое приложение** — от терминала до Word. GigaAM, Parakeet Ultra и tinyasr работают офлайн на вашем CPU/GPU.
 
 [![Релиз](https://img.shields.io/github/v/release/AnDrey1902/dictori?color=blue&label=Версия)](https://github.com/AnDrey1902/dictori/releases/latest)
 [![Скачать для Windows](https://img.shields.io/badge/Скачать-Windows%20(exe)-success?logo=windows)](https://github.com/AnDrey1902/dictori/releases/latest)
@@ -33,11 +33,11 @@ Dictori не сваливает на вас десятки моделей — в
   | :--- | :--- | :--- | :--- | :--- |
   | **tinyasr en-ru-uk** (63M) | tinyasr (CPU) | ru / en / uk | 35 МБ | ⚡⚡ ~0.5–2 с |
   | **GigaAM v3 RNNT** (Q5_K_M) | transcribe.cpp (GPU/CPU) | русский | 207 МБ | ⚡ ~1–2 с |
-  | **Parakeet TDT v3** (Q5_K_M) | transcribe.cpp (GPU/CPU) | 25 языков (ru/uk/en/de/fr…) | 549 МБ | ⚡ ~1–2 с тёплой |
+  | **Parakeet Ultra** (Q5_K_M) | transcribe.cpp (GPU/CPU) | 25 языков (ru/uk/en/de/fr…) | 550 МБ | ⚡ ~1–2 с тёплой |
   | **Whisper Large v3 Turbo** (Q4_K_M) | transcribe.cpp (CPU) | ~100 языков + перевод | 536 МБ | 🐢 максимум точности |
   | **Whisper Small** (Q6_K) | transcribe.cpp (CPU) | ~99 языков | 212 МБ | 🐢 компактный, для слабых ПК |
 
-  Рекомендация: **tinyasr** — самый лёгкий и быстрый на CPU (ru/en/uk одной моделью), **GigaAM v3** — для русского на GPU, **Parakeet TDT v3** — для украинского и языков Европы. **Whisper Turbo** — когда нужны ~100 языков и режим перевода. Все описания в настройках — на 8 языках.
+  Рекомендация: **tinyasr** — самый лёгкий и быстрый на CPU (ru/en/uk одной моделью), **GigaAM v3** — для русского на GPU, **Parakeet Ultra** — для украинского и языков Европы (ниже ошибок, длинные записи режутся по VAD на сегменты до 30 с). **Whisper Turbo** — когда нужны ~100 языков и режим перевода. Все описания в настройках — на 8 языках.
 
 **🚀 tinyasr en-ru-uk — самая лёгкая локальная модель:**
 

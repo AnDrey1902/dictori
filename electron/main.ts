@@ -1329,7 +1329,8 @@ if (gotTheLock) {
     try {
       const s = storage.getSettings();
       const idMap: Record<string, string> = {
-        'parakeet-v3-q4': 'parakeet-v3-q5',
+        'parakeet-v3-q5': 'parakeet-ultra-q5',
+        'parakeet-v3-q4': 'parakeet-ultra-q5',
         'whisper-small-q5': 'whisper-small-q6'
       };
       const mapped = s.localModelId ? idMap[s.localModelId] : undefined;

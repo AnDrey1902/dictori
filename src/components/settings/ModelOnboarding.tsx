@@ -48,7 +48,7 @@ export const ModelOnboarding: React.FC<ModelOnboardingProps> = ({ settings, onCh
       const fresh = new Set<string>();
       for (const m of list) {
         if (m.installed) continue;
-        if (m.id === 'parakeet-v3-q5' || m.id === 'whisper-small-q6') fresh.add(m.id);
+        if (m.id === 'parakeet-ultra-q5' || m.id === 'whisper-small-q6') fresh.add(m.id);
       }
       setSelected(fresh);
     });
@@ -109,7 +109,7 @@ export const ModelOnboarding: React.FC<ModelOnboardingProps> = ({ settings, onCh
 
   const modelDesc = (id: string): string => {
     if (id === 'gigaam-v3-q5') return t.descGigaamQ5;
-    if (id === 'parakeet-v3-q5') return t.descParakeetQ5;
+    if (id === 'parakeet-ultra-q5') return t.descParakeetQ5;
     if (id === 'whisper-large-v3-turbo-q4') return t.descWhisperTurbo;
     if (id === 'whisper-small-q6' || id === 'whisper-small-q5') return t.descWhisperSmall;
     return '';

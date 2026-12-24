@@ -271,7 +271,7 @@ export const ModelsTab: React.FC<ModelsTabProps> = ({ settings, onChange }) => {
                         ? m.description
                         : (m as any).id === 'gigaam-v3-q5'
                         ? t.descGigaamQ5
-                        : (m as any).id === 'parakeet-v3-q5' || (m as any).id === 'parakeet-v3-q4'
+                        : (m as any).id === 'parakeet-ultra-q5'
                         ? t.descParakeetQ5
                         : (m as any).id === 'whisper-large-v3-turbo-q4'
                         ? t.descWhisperTurbo

@@ -23,16 +23,16 @@ export const MODEL_CATALOG: ModelCatalogEntry[] = [
     requires: 'transcribe.cpp'
   },
   {
-    id: 'parakeet-v3-q5',
-    name: 'Parakeet TDT v3 (Q5_K_M)',
+    id: 'parakeet-ultra-q5',
+    name: 'Parakeet Ultra (Q5_K_M)',
     engine: 'transcribe.cpp',
-    huggingfaceId: 'handy-computer/parakeet-tdt-0.6b-v3-gguf',
-    hfFile: 'parakeet-tdt-0.6b-v3-Q5_K_M.gguf',
-    bytes: 548946272,
-    sha256: 'cc722e76adc1a629fc0b2535de879d99b8160d07ad4c0215e2ca7d7ea0ae4b8f',
+    huggingfaceId: 'handy-computer/parakeet-ultra-gguf',
+    hfFile: 'parakeet-ultra-Q5_K_M.gguf',
+    bytes: 549800864,
+    sha256: 'f6e3d8172547a3bb468e92ff395696e6d2e0371a9e52690a27741b4e8561c997',
     languages: ['ru', 'uk', 'multi'],
-    sizeMB: 549,
-    description: 'Мультиязычная (25 европейских языков, вкл. русский и украинский), с пунктуацией. Выбор для украинского. Очень быстрая — работает на GPU (Vulkan).',
+    sizeMB: 550,
+    description: 'Новое поколение Parakeet: мультиязычная (25 европейских языков, вкл. русский и украинский), ниже ошибок, с пунктуацией. Выбор для украинского. Длинные записи режет по VAD на сегменты до 30 с. Работает на GPU (Vulkan).',
     requires: 'transcribe.cpp'
   },
   {

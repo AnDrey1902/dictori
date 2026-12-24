@@ -91,7 +91,7 @@ export const I18N = {
     keepWarmAlways: 'Всегда (24 ч)',
     // Model descriptions (see src/modelCatalog.ts)
     descGigaamQ5: 'Только русский: топ-точность с пунктуацией, очень быстрая (Vulkan). Украинский не поддерживается — для него выберите Parakeet. Отдельные английские слова распознаёт, но полный английский — нет. Часть оптимального комплекта моделей Dictori, подобранного по балансу скорости и качества — он закрывает большинство повседневных задач.',
-    descParakeetQ5: 'Мультиязычная (25 европейских языков, вкл. русский и украинский), с пунктуацией. Выбор для украинского. Очень быстрая — работает на GPU (Vulkan). Часть оптимального комплекта моделей Dictori, подобранного по балансу скорости и качества.',
+    descParakeetQ5: 'Новое поколение Parakeet: мультиязычная (25 европейских языков, вкл. русский и украинский), ниже ошибок, с пунктуацией. Выбор для украинского. Длинные записи режутся по VAD на сегменты до 30 с. Очень быстрая — работает на GPU (Vulkan). Часть оптимального комплекта моделей Dictori, подобранного по балансу скорости и качества.',
     descWhisperTurbo: 'Классика Whisper в компактном GGUF: ~100 языков и режим перевода, максимум точности. CPU-only: Vulkan-бэкенд искажает whisper-модели. Часть оптимального комплекта моделей Dictori.',
     descWhisperSmall: 'Мультиязычная (~99 языков) на едином движке transcribe.cpp. CPU-only: Vulkan-бэкенд искажает whisper-модели. Компактный вариант для слабых ПК. Часть оптимального комплекта моделей Dictori.',
 
@@ -373,7 +373,7 @@ export const I18N = {
     keepWarmAlways: 'Always (24 h)',
     // Model descriptions (see src/modelCatalog.ts)
     descGigaamQ5: 'Russian only: top accuracy with punctuation, very fast (Vulkan). Ukrainian is not supported — pick Parakeet for it. Recognizes separate English words but not full English. Part of Dictori’s curated model set, chosen for the best speed-to-quality balance — it covers most everyday needs.',
-    descParakeetQ5: 'Multilingual (25 European languages incl. Russian and Ukrainian), with punctuation. The choice for Ukrainian. Very fast — runs on GPU (Vulkan). Part of Dictori’s curated model set.',
+    descParakeetQ5: 'Next-generation Parakeet: multilingual (25 European languages incl. Russian and Ukrainian), fewer errors, with punctuation. The choice for Ukrainian. Long recordings are split by VAD into chunks of up to 30 s. Very fast — runs on GPU (Vulkan). Part of Dictori’s curated model set.',
     descWhisperTurbo: 'Classic Whisper in a compact GGUF: ~100 languages and translate mode, maximum accuracy. CPU-only: the Vulkan backend garbles whisper models. Part of Dictori’s curated model set.',
     descWhisperSmall: 'Multilingual (~99 languages) on the single transcribe.cpp engine. CPU-only: the Vulkan backend garbles whisper models. A compact option for weaker PCs. Part of Dictori’s curated model set.',
 
@@ -654,7 +654,7 @@ export const I18N = {
     disconnect: 'Desconectar',
     localModelFallback: 'Modelo local',
     descGigaamQ5: 'Solo ruso: precisión máxima con puntuación, muy rápida (Vulkan). No admite ucraniano: para eso elige Parakeet. Reconoce palabras sueltas en inglés, pero no inglés completo. Forma parte del conjunto óptimo de modelos de Dictori, elegido por su equilibrio entre velocidad y calidad: cubre la mayoría de las necesidades cotidianas.',
-    descParakeetQ5: 'Multilingüe (25 lenguas europeas, incl. ruso y ucraniano), con puntuación. La elección para ucraniano. Muy rápida: funciona en GPU (Vulkan). Forma parte del conjunto óptimo de modelos de Dictori.',
+    descParakeetQ5: 'Nueva generación de Parakeet: multilingüe (25 lenguas europeas, incl. ruso y ucraniano), con menos errores y puntuación. La elección para ucraniano. Las grabaciones largas se segmentan por VAD en tramos de hasta 30 s. Muy rápida: funciona en GPU (Vulkan). Forma parte del conjunto óptimo de modelos de Dictori.',
     descWhisperTurbo: 'El clásico Whisper en un GGUF compacto: ~100 idiomas y modo de traducción, máxima precisión. Solo CPU: el backend Vulkan corrompe los modelos whisper. Forma parte del conjunto óptimo de modelos de Dictori.',
     descWhisperSmall: 'Multilingüe (~99 idiomas) sobre el motor único transcribe.cpp. Solo CPU: el backend Vulkan corrompe los modelos whisper. Opción compacta para PC modestos. Forma parte del conjunto óptimo de modelos de Dictori.',
     modelsSubtitle: 'Un conjunto óptimo de modelos que equilibra velocidad y calidad para la mayoría de las tareas. Nube (Groq) para máxima velocidad y precisión; modelos locales cuando tu voz no debe salir del ordenador.',
@@ -861,7 +861,7 @@ export const I18N = {
     disconnect: 'Trennen',
     localModelFallback: 'Lokales Modell',
     descGigaamQ5: 'Nur Russisch: höchste Genauigkeit mit Zeichensetzung, sehr schnell (Vulkan). Ukrainisch wird nicht unterstützt — dafür Parakeet wählen. Einzelne englische Wörter ja, fließendes Englisch nein. Teil des optimalen Modell-Sets von Dictori, ausgewählt nach bester Balance aus Geschwindigkeit und Qualität — deckt die meisten Alltagsaufgaben ab.',
-    descParakeetQ5: 'Mehrsprachig (25 europäische Sprachen inkl. Russisch und Ukrainisch), mit Zeichensetzung. Die Wahl für Ukrainisch. Sehr schnell — läuft auf der GPU (Vulkan). Teil des optimalen Modell-Sets von Dictori.',
+    descParakeetQ5: 'Neue Parakeet-Generation: mehrsprachig (25 europäische Sprachen inkl. Russisch und Ukrainisch), weniger Fehler, mit Zeichensetzung. Die Wahl für Ukrainisch. Lange Aufnahmen werden per VAD in Abschnitte bis 30 s geteilt. Sehr schnell — läuft auf der GPU (Vulkan). Teil des optimalen Modell-Sets von Dictori.',
     descWhisperTurbo: 'Der klassische Whisper als kompaktes GGUF: ~100 Sprachen und Übersetzungsmodus, maximale Genauigkeit. Nur CPU: das Vulkan-Backend verfälscht Whisper-Modelle. Teil des optimalen Modell-Sets von Dictori.',
     descWhisperSmall: 'Mehrsprachig (~99 Sprachen) auf der einen transcribe.cpp-Engine. Nur CPU: das Vulkan-Backend verfälscht Whisper-Modelle. Kompakte Option für schwächere PCs. Teil des optimalen Modell-Sets von Dictori.',
     modelsSubtitle: 'Ein kuratiertes Modell-Set mit bester Balance aus Geschwindigkeit und Qualität für die meisten Aufgaben. Cloud (Groq) für maximale Geschwindigkeit und Genauigkeit; lokale Modelle, wenn deine Stimme den Computer nie verlassen soll.',
@@ -1068,7 +1068,7 @@ export const I18N = {
     disconnect: 'Déconnecter',
     localModelFallback: 'Modèle local',
     descGigaamQ5: 'Russe uniquement : précision maximale avec ponctuation, très rapide (Vulkan). L’ukrainien n’est pas pris en charge — choisissez Parakeet pour cela. Reconnaît quelques mots anglais, mais pas l’anglais complet. Fait partie de la sélection optimale de modèles de Dictori, choisie pour le meilleur équilibre vitesse/qualité — elle couvre la plupart des besoins quotidiens.',
-    descParakeetQ5: 'Multilingue (25 langues européennes dont le russe et l’ukrainien), avec ponctuation. Le choix pour l’ukrainien. Très rapide — fonctionne sur GPU (Vulkan). Fait partie de la sélection optimale de modèles de Dictori.',
+    descParakeetQ5: 'Nouvelle génération de Parakeet : multilingue (25 langues européennes dont le russe et l’ukrainien), moins d’erreurs, avec ponctuation. Le choix pour l’ukrainien. Les enregistrements longs sont segmentés par VAD en blocs de 30 s max. Très rapide — fonctionne sur GPU (Vulkan). Fait partie de la sélection optimale de modèles de Dictori.',
     descWhisperTurbo: 'Le Whisper classique en GGUF compact : ~100 langues et mode traduction, précision maximale. CPU uniquement : le backend Vulkan corrompt les modèles whisper. Fait partie de la sélection optimale de modèles de Dictori.',
     descWhisperSmall: 'Multilingue (~99 langues) sur le moteur unique transcribe.cpp. CPU uniquement : le backend Vulkan corrompt les modèles whisper. Option compacte pour les PC modestes. Fait partie de la sélection optimale de modèles de Dictori.',
     modelsSubtitle: 'Une sélection optimale de modèles : le meilleur équilibre entre vitesse et qualité pour la plupart des usages. Le cloud (Groq) pour une vitesse et une précision maximales ; les modèles locaux quand votre voix ne doit pas quitter l’ordinateur.',
@@ -1275,7 +1275,7 @@ export const I18N = {
     disconnect: '断开',
     localModelFallback: '本地模型',
     descGigaamQ5: '仅俄语：标点齐全、精度顶级、速度极快（Vulkan）。不支持乌克兰语——请选择 Parakeet。能识别零散英文单词，但无法识别完整英文。属于 Dictori 精选模型组合：按速度与质量的最佳平衡挑选，覆盖大多数日常需求。',
-    descParakeetQ5: '多语言（25 种欧洲语言，含俄语和乌克兰语），带标点。乌克兰语的首选。速度极快——在 GPU（Vulkan）上运行。属于 Dictori 精选模型组合。',
+    descParakeetQ5: '新一代 Parakeet：多语言（25 种欧洲语言，含俄语和乌克兰语），错误更少，带标点。乌克兰语的首选。长录音通过 VAD 切分为不超过 30 秒的片段。速度极快——在 GPU（Vulkan）上运行。属于 Dictori 精选模型组合。',
     descWhisperTurbo: '经典 Whisper 的紧凑 GGUF 版：约 100 种语言和翻译模式，精度最高。仅 CPU：Vulkan 后端会损坏 whisper 模型。属于 Dictori 精选模型组合。',
     descWhisperSmall: '多语言（约 99 种语言），基于统一的 transcribe.cpp 引擎。仅 CPU：Vulkan 后端会损坏 whisper 模型。适合配置较低的电脑。属于 Dictori 精选模型组合。',
     modelsSubtitle: '精选模型组合：为大多数任务平衡速度与质量。云端（Groq）适合追求极速与高精度；本地模型则让语音永不离开电脑。',
@@ -1482,7 +1482,7 @@ export const I18N = {
     keepWarmAlways: 'Завжди (24 год)',
     // Model descriptions (see src/modelCatalog.ts)
     descGigaamQ5: 'Лише російська: топ-точність із пунктуацією, дуже швидка (Vulkan). Українська не підтримується — для неї оберіть Parakeet. Окремі англійські слова розпізнає, але повну англійську — ні. Частина оптимального набору моделей Dictori, підібраного за балансом швидкості та якості — він покриває більшість повсякденних потреб.',
-    descParakeetQ5: 'Багатомовна (25 європейських мов, вкл. російську та українську), з пунктуацією. Вибір для української. Дуже швидка — працює на GPU (Vulkan). Частина оптимального набору моделей Dictori.',
+    descParakeetQ5: 'Нове покоління Parakeet: багатомовна (25 європейських мов, вкл. російську та українську), менше помилок, з пунктуацією. Вибір для української. Довгі записи діляться по VAD на сегменти до 30 с. Дуже швидка — працює на GPU (Vulkan). Частина оптимального набору моделей Dictori.',
     descWhisperTurbo: 'Класичний Whisper у компактному GGUF: ~100 мов і режим перекладу, максимальна точність. Лише CPU: Vulkan-бекенд спотворює whisper-моделі. Частина оптимального набору моделей Dictori.',
     descWhisperSmall: 'Багатомовна (~99 мов) на єдиному рушії transcribe.cpp. Лише CPU: Vulkan-бекенд спотворює whisper-моделі. Компактний варіант для слабших ПК. Частина оптимального набору моделей Dictori.',
 
@@ -1739,7 +1739,7 @@ export const I18N = {
     keepWarmAlways: 'Sempre (24 h)',
     // Model descriptions (see src/modelCatalog.ts)
     descGigaamQ5: 'Solo russo: massima precisione con punteggiatura, molto veloce (Vulkan). L’ucraino non è supportato: per quello scegli Parakeet. Riconosce singole parole inglesi ma non l’inglese completo. Fa parte della selezione ottimale di modelli di Dictori, scelta per il miglior equilibrio tra velocità e qualità — copre la maggior parte delle esigenze quotidiane.',
-    descParakeetQ5: 'Multilingue (25 lingue europee, incl. russo e ucraino), con punteggiatura. La scelta per l’ucraino. Molto veloce — gira su GPU (Vulkan). Fa parte della selezione ottimale di modelli di Dictori.',
+    descParakeetQ5: 'Nuova generazione di Parakeet: multilingue (25 lingue europee, incl. russo e ucraino), meno errori, con punteggiatura. La scelta per l’ucraino. Le registrazioni lunghe vengono segmentate via VAD in blocchi fino a 30 s. Molto veloce — gira su GPU (Vulkan). Fa parte della selezione ottimale di modelli di Dictori.',
     descWhisperTurbo: 'Il classico Whisper in un GGUF compatto: ~100 lingue e modalità traduzione, precisione massima. Solo CPU: il backend Vulkan corrompe i modelli whisper. Fa parte della selezione ottimale di modelli di Dictori.',
     descWhisperSmall: 'Multilingue (~99 lingue) sull’unico motore transcribe.cpp. Solo CPU: il backend Vulkan corrompe i modelli whisper. Opzione compatta per PC meno potenti. Fa parte della selezione ottimale di modelli di Dictori.',
 

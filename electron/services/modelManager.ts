@@ -212,7 +212,6 @@ function legacyModelDir(entry: ModelCatalogEntry): string {
 
 /** Old catalog ids that point to the same model file as a current entry */
 const LEGACY_ID_ALIASES: Record<string, string[]> = {
-  'parakeet-v3-q5': ['parakeet-v3-q4'],
   'whisper-small-q6': ['whisper-small-q5']
 };
 
